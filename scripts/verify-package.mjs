@@ -3,6 +3,7 @@ import path from 'node:path'
 import assert from 'node:assert/strict'
 import crypto from 'node:crypto'
 import {listPackage,extractFile} from '@electron/asar'
+import {readFuses} from './electron-fuses.mjs'
 const root=path.resolve(import.meta.dirname,'..')
 const base=path.join(root,'dist/installers/win-unpacked')
 const asar=path.join(base,'resources/app.asar')
@@ -35,6 +36,11 @@ function walk(folder){return fs.readdirSync(folder,{withFileTypes:true}).flatMap
 const installed=walk(base).map(file=>({path:path.relative(base,file).replaceAll('\\','/'),bytes:fs.statSync(file).size,sha256:crypto.createHash('sha256').update(fs.readFileSync(file)).digest('hex')}))
 for(const file of installed)assert.ok(!/(^|\/)(\.venv|__pycache__|tests)(\/|$)|asterion/i.test(file.path),`Unexpected installed file: ${file.path}`)
 assert.ok(installed.some(file=>file.path==='resources/backend/nicknotes-backend.exe'))
+// Must match electronFuses in electron-builder.yml; Electron only reads them from the executable.
+const fuses=readFuses(path.join(base,'NickNotes.exe'))
+for(const [name,expected] of Object.entries({runAsNode:false,enableNodeOptionsEnvironmentVariable:false,enableNodeCliInspectArguments:false,onlyLoadAppFromAsar:true,enableEmbeddedAsarIntegrityValidation:true}))
+ assert.equal(fuses[name],expected,`Electron fuse ${name} must be ${expected}`)
+assert.ok(!installed.some(file=>file.path.endsWith('-smoke.exe')),'Leftover smoke executable in the package folder.')
 const manifest={platform:process.platform,arch:process.arch,version:JSON.parse(fs.readFileSync(path.join(root,'package.json'),'utf8')).version,fileCount:installed.length,installedBytes:installed.reduce((sum,file)=>sum+file.bytes,0),asarFiles:files.length,largestFiles:[...installed].sort((a,b)=>b.bytes-a.bytes).slice(0,12),files:installed}
 const installer=path.join(root,'dist/installers',`NickNotes-Setup-${manifest.version}-x64.exe`)
 manifest.symlinks=symlinks
