@@ -2,13 +2,14 @@ import { useEffect, useState } from 'react'
 import { apiRequest } from '../app/apiClient'
 
 type Grant = { id: string; name: string; write: boolean; createdAt: string }
+type BackgroundService = { available: boolean; enabled: boolean; blocked?: 'user' | 'policy' | null }
 export function AgentConnections({ backendUrl, vaultLoaded }: { backendUrl: string; vaultLoaded: boolean }) {
   const [grants, setGrants] = useState<Grant[]>([])
   const [name, setName] = useState('Mein Agent')
   const [write, setWrite] = useState(false)
   const [secret, setSecret] = useState('')
   const [format, setFormat] = useState<'claude'|'codex'|'json'>('claude')
-  const [background, setBackground] = useState<{available: boolean; enabled: boolean} | null>(null)
+  const [background, setBackground] = useState<BackgroundService | null>(null)
   const [busy, setBusy] = useState(false)
   const [message, setMessage] = useState('')
   useEffect(() => {
@@ -19,7 +20,7 @@ export function AgentConnections({ backendUrl, vaultLoaded }: { backendUrl: stri
   }, [backendUrl, vaultLoaded])
   useEffect(() => { void window.nicknotes?.getBackgroundService?.().then(setBackground).catch(() => setBackground(null)) }, [])
   async function changeBackground(enabled: boolean) {
-    try { setBackground(await window.nicknotes!.setBackgroundService!(enabled)) } catch (error) { setMessage(String(error)) }
+    try { const next = await window.nicknotes!.setBackgroundService!(enabled); setBackground(next); return next.enabled === enabled } catch (error) { setMessage(errorText(error)); return false }
   }
   async function create() {
     setBusy(true); setMessage(''); setSecret('')
@@ -27,8 +28,7 @@ export function AgentConnections({ backendUrl, vaultLoaded }: { backendUrl: stri
       const result = await apiRequest<Grant & {token: string}>(backendUrl, '/agents', {method: 'POST', body: JSON.stringify({name, write})})
       setGrants(previous => [...previous, {id:result.id,name:result.name,write:result.write,createdAt:result.createdAt}]); setSecret(result.token)
       // A connection is only useful when agents reach it without the app; switch that on once.
-      const autostarted = background?.available && !background.enabled && grants.length === 0
-      if (autostarted) await changeBackground(true)
+      const autostarted = background?.available && !background.enabled && !background.blocked && grants.length === 0 && await changeBackground(true)
       setMessage(`Freigabe erstellt. Kopiere den Schlüssel jetzt; er wird nur einmal angezeigt.${autostarted ? ' NickNotes bleibt ab jetzt im Hintergrund erreichbar.' : ''}`)
     } catch (error) { setMessage(String(error)) } finally { setBusy(false) }
   }
@@ -51,8 +51,8 @@ export function AgentConnections({ backendUrl, vaultLoaded }: { backendUrl: stri
       <div className="settings-card">
         {background?.available
           ? <label className="settings-toggle-row" htmlFor="settings-mcp-background">
-            <span><strong>Im Hintergrund erreichbar</strong><small>Gilt für alle NoteBases. Startet mit Windows und läuft weiter, wenn die App geschlossen ist.</small></span>
-            <input id="settings-mcp-background" type="checkbox" checked={background.enabled} onChange={event => void changeBackground(event.target.checked)} />
+            <span><strong>Im Hintergrund erreichbar</strong><small>{backgroundHint(background)}</small></span>
+            <input id="settings-mcp-background" type="checkbox" checked={background.enabled} disabled={background.blocked === 'policy'} onChange={event => void changeBackground(event.target.checked)} />
           </label>
           : <div className="settings-row"><span><strong>Im Hintergrund erreichbar</strong><small className="muted-copy">Nur in der installierten Windows-App verfügbar.</small></span></div>}
       </div>
@@ -95,4 +95,15 @@ export function AgentConnections({ backendUrl, vaultLoaded }: { backendUrl: stri
       <p className="settings-hint">Jede Verbindung gilt nur für diese NoteBase. Transport: Streamable HTTP · <code>{backendUrl}/mcp/</code> · Bearer-Token</p>
     </>}
   </div>
+}
+
+function backgroundHint(background: BackgroundService) {
+  if (background.blocked === 'user') return 'In Windows ausgeschaltet. Unter Einstellungen → Apps → Autostart „NickNotes Dienst“ wieder einschalten.'
+  if (background.blocked === 'policy') return 'Von einer Windows-Richtlinie festgelegt.'
+  return 'Gilt für alle NoteBases. Startet mit Windows und läuft weiter, wenn die App geschlossen ist.'
+}
+
+/** Electron prefixes IPC errors with the channel name; only the reason is useful here. */
+function errorText(error: unknown) {
+  return String(error instanceof Error ? error.message : error).replace(/^Error invoking remote method '[^']+': (Error: )?/, '')
 }
