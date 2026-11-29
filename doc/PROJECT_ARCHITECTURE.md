@@ -47,7 +47,14 @@ MCP, beim ersten Anlegen einer Freigabe eingeschaltet): Autostart
 per `HKCU\…\Run` („NickNotes Dienst“), der Dienst laeuft nach dem Schliessen der
 App weiter. Ist er aus, setzt die App ihre PID als Besitzer (`/service/owner`);
 der Dienst endet dann mit ihr. Installer und Updater beenden den Dienst vor dem
-Ersetzen der Dateien; die Deinstallation entfernt den Autostart.
+Ersetzen der Dateien; die Deinstallation entfernt den Autostart. Im Store-Paket
+(MSIX, `process.windowsStore`) ersetzt die im Manifest deklarierte Startaufgabe
+`NickNotesService` (`build/appx-extensions.xml`, standardmaessig aus) den
+Registry-Eintrag. MSIX kann keine Argumente uebergeben; das gepackte Backend ohne
+Argumente laeuft deshalb als Dienst. Die App liest und schaltet die Aufgabe ueber
+Windows PowerShell 5.1 (WinRT `StartupTask`, `src/desktop/startup-task.mjs`);
+hat der Benutzer sie in Windows abgeschaltet, kann nur er sie dort wieder
+einschalten.
 
 | Modul (`src/backend`) | Zustaendigkeit |
 | --- | --- |
@@ -451,12 +458,16 @@ Release-Text der angebotenen Version vor dem Download.
   Python 3.13, FastAPI/Uvicorn, SQLite FTS5, offizielles MCP-Python-SDK.
 - `npm ci`, `.venv/Scripts/python -m pip install -r requirements-dev.txt`.
 - `npm run dev`; Pruefung: `npm run check`, `contracts:check`, `icons:check`.
-- `npm run package:win`: PyInstaller onedir + Electron/NSIS x64, offline, pro
-  Benutzer. Auf dem Zielgeraet sind Node/Python nicht erforderlich. Profil
-  standardmaessig `%APPDATA%/NickNotes`, NoteBase separat gewaehlt.
+- `npm run package:win`: PyInstaller onedir + Electron x64, offline, pro
+  Benutzer, als NSIS-Installer und als MSIX fuer den Microsoft Store. Auf dem
+  Zielgeraet sind Node/Python nicht erforderlich. Profil standardmaessig
+  `%APPDATA%/NickNotes`, NoteBase separat gewaehlt. Im MSIX leitet Windows
+  Schreibzugriffe auf `%APPDATA%`/`%LOCALAPPDATA%` in den Paketordner um; die
+  Deinstallation entfernt sie, die NoteBase bleibt. Das Store-Paket aktualisiert
+  sich nur ueber den Store, der eigene Updater ist dort aus.
 - `stage:app` nimmt nur die expliziten Desktop-Abhaengigkeiten `electron-updater`,
-  `semver`, `yaml` auf. `verify:package`, `smoke:desktop`, `release:checksums`
-  pruefen den Kandidaten.
+  `semver`, `yaml` auf. `verify:package`, `verify:msix`, `smoke:desktop`,
+  `release:checksums` pruefen den Kandidaten.
 - Windows-CI trennt Aenderungsauswahl, Qualitaetspruefung und Paketbau; Actions
   sind auf Commits gepinnt. Stabile Tags auf `main` erzeugen einen leeren
   Release-Entwurf. Signierung erfolgt ausschliesslich auf dem Release-Laptop des

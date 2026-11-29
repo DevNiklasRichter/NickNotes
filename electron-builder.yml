@@ -19,10 +19,15 @@ extraResources:
     to: backend
 compression: normal
 electronLanguages: [de, en-US]
+# Current Windows SDK tools (makeappx, rcedit, signtool); the legacy 2019 bundle no longer starts on current Windows.
+toolsets:
+  winCodeSign: 1.1.0
 win:
   icon: build/icon.ico
   target:
     - target: nsis
+      arch: [x64]
+    - target: appx
       arch: [x64]
   signExecutable: false
 nsis:
@@ -35,6 +40,21 @@ nsis:
   runAfterFinish: false
   include: build/installer.nsh
   artifactName: NickNotes-Setup-${version}-${arch}.${ext}
+# MSIX package for the Microsoft Store. The Store re-signs it; locally it stays unsigned.
+# identityName, publisher and publisherDisplayName are placeholders until the name is reserved in Partner Center.
+appx:
+  identityName: NickNotes
+  applicationId: NickNotes
+  displayName: NickNotes
+  publisher: CN=NickNotes-Entwicklung
+  publisherDisplayName: NickNotes
+  backgroundColor: transparent
+  languages: [de-DE, en-US]
+  minVersion: 10.0.17763.0
+  maxVersionTested: 10.0.26100.0
+  # Resolved relative to directories.app (dist/app).
+  customExtensionsPath: ../../build/appx-extensions.xml
+  artifactName: NickNotes-${version}-${arch}.msix
 publish:
   provider: github
   owner: DevNiklasRichter

@@ -23,11 +23,59 @@ npm run smoke:desktop
 Ausgaben unter `dist/installers`:
 
 - `NickNotes-Setup-<Version>-x64.exe`: vollstaendiger Installer.
+- `NickNotes-<Version>-x64.msix`: Paket fuer den Microsoft Store (siehe unten), unsigniert.
 - `win-unpacked/NickNotes.exe`: direkt pruefbare Paketfassung.
 - `package-manifest.json`: Dateien, Groessen und groesste Bestandteile.
 - `SHA256SUMS.txt`: nach der finalen Paketierung mit `npm run release:checksums` erzeugen.
 
 Der Installer arbeitet pro Benutzer, benoetigt keine erhoehten Rechte und laesst den Zielordner waehlen. Die NoteBase liegt in einem separat gewaehlten Benutzerordner. Die Deinstallation darf diesen Ordner nicht entfernen. Ein Update ersetzt Programmressourcen; vor einem Formatwechsel die NoteBase sichern.
+
+## Microsoft Store (MSIX)
+
+Am 29. November festgelegt: Verkauf und Verteilung sollen ueber den Microsoft
+Store laufen. Der Store signiert das MSIX bei der Veroeffentlichung selbst; ein
+eigenes Zertifikat ist dafuer nicht noetig. Der unsignierte NSIS-Installer bleibt
+fuer eigene Tests und zum Weitergeben (Windows zeigt dabei die
+SmartScreen-Warnung).
+
+- `package:win` baut beide Pakete, `npm run verify:msix` prueft Identitaet,
+  Versionsform, `runFullTrust`, die Startaufgabe und die Kacheln. Die CI legt das
+  MSIX als Artefakt `NickNotes-Windows-store` ab; bei Versionstags werden beide
+  Artefakte 90 statt 14 Tage aufbewahrt.
+- `identityName`, `publisher` und `publisherDisplayName` in
+  `electron-builder.yml` sind Platzhalter. Nach der Namensreservierung in Partner
+  Center die Werte aus **Produktidentitaet** eintragen; das Paket wird sonst
+  abgelehnt.
+- Der Store verlangt eine rein numerische Version mit Revision 0 und je
+  Einreichung eine hoehere Version. Aus `2.1.0-rc.8` wird `2.1.0.0`; deshalb nur
+  stabile Versionen einreichen.
+- Kacheln liegen unter `build/appx` und entstehen mit
+  `scripts/generate-app-icon.ps1` zusammen mit dem App-Icon.
+- Im Paket ist der eigene Updater aus; die App zeigt „Updates kommen ueber den
+  Microsoft Store“. Der Hintergrundbetrieb nutzt die Startaufgabe
+  `NickNotesService` statt `HKCU\…\Run`.
+- Das unsignierte MSIX laesst sich nicht direkt installieren. Zum Testen
+  entweder bei eingeschaltetem Windows-Entwicklermodus den entpackten
+  MSIX-Inhalt mit `Add-AppxPackage -Register <Ordner>\AppxManifest.xml`
+  registrieren oder das MSIX mit einem nur lokal vertrauten Testzertifikat
+  signieren, dessen Antragsteller dem `publisher` entspricht. Vor der Einreichung das Windows App Certification Kit (Windows SDK)
+  auf das Paket anwenden.
+
+Noch nicht auf einem installierten MSIX geprueft: Schalten der Startaufgabe aus
+der App, Start des Dienstes bei der Anmeldung, Store-Update bei laufendem Dienst,
+OneNote-Import und Datenablage im umgeleiteten Profil. Wer vom NSIS-Installer auf
+das Store-Paket wechselt, behaelt seine NoteBase; App-Profil und
+MCP-Freigaben sind im Paket getrennt und muessen neu angelegt werden. Beide
+Fassungen nicht gleichzeitig betreiben: Sie sehen ihre Dienstangaben nicht
+gegenseitig und wuerden denselben Port belegen.
+
+Fuer die Einreichung ausserhalb des Codes noetig: Entwicklerkonto in Partner
+Center (fuer kostenpflichtigen Verkauf laut Microsoft ein Firmenkonto; die
+Kontoart ist spaeter nicht aenderbar), Steuer- und Auszahlungsprofil,
+Namensreservierung, Produkttyp „MSIX“, Beschreibung, Screenshots (nur
+`examples/demo-notebase`), Datenschutzerklaerung als URL, Supportkontakt,
+Altersfreigabe-Fragebogen, Preis und Maerkte sowie eine Begruendung fuer
+`runFullTrust` (Electron-Desktop-App mit lokalem Dienst).
 
 ## Pfade und Betrieb
 
@@ -35,7 +83,7 @@ Der Installer arbeitet pro Benutzer, benoetigt keine erhoehten Rechte und laesst
 - App-Profil und lokale MCP-Freigaben: Benutzerprofil von NickNotes, standardmaessig `%APPDATA%\NickNotes`.
 - NoteBase: vom Benutzer gewaehlter Ort; keine Schreibvorgaenge in den Installationsordner.
 - Tests: `NICKNOTES_USER_DATA` und `NICKNOTES_PORT` fuer ein isoliertes Profil und einen eigenen Port.
-- Ein App-Prozess und ein NickNotes-Dienst pro Benutzerprofil. Ohne Hintergrundbetrieb endet der Dienst mit der App; mit Hintergrundbetrieb startet er per `HKCU\…\Run` mit Windows. Installer und Deinstallation beenden ihn; die Deinstallation entfernt den Autostart. Fremde Prozesse auf einem belegten Port werden nicht beendet.
+- Ein App-Prozess und ein NickNotes-Dienst pro Benutzerprofil. Ohne Hintergrundbetrieb endet der Dienst mit der App; mit Hintergrundbetrieb startet er per `HKCU\…\Run` (Store-Paket: Startaufgabe) mit Windows. Installer und Deinstallation beenden ihn; die Deinstallation entfernt den Autostart. Fremde Prozesse auf einem belegten Port werden nicht beendet.
 
 Der Renderer verwendet `nicknotes://app`, eine Content-Security-Policy, Context Isolation und eine schmale IPC-Bridge. Das Backend bindet ausschliesslich Loopback. Der interne App-Schluessel wird beim Start erzeugt und nicht in URLs oder der NoteBase gespeichert.
 
