@@ -292,7 +292,7 @@ const loginItem=()=>({path:path.join(process.resourcesPath,'backend',PACKAGED_BA
 // getLoginItemSettings kennt (anders als set) keine eigene Registry-Bezeichnung und wuerde den Eintrag unter dem
 // Standardnamen suchen; deshalb den Eintrag selbst ueber launchItems finden.
 // The Store package (MSIX) uses its declared startup task instead; its state is read asynchronously and cached.
-const startupTask=process.windowsStore?createStartupTask():null
+const startupTask=process.windowsStore?createStartupTask({executable:path.join(process.resourcesPath,'backend',PACKAGED_BACKEND)}):null
 let startupTaskEnabled=false
 const backgroundEnabled=()=>startupTask?startupTaskEnabled:app.isPackaged&&process.platform==='win32'&&app.getLoginItemSettings(loginItem()).launchItems.some(item=>item.name===LOGIN_ITEM_NAME&&item.enabled)
 const storeBackgroundState=state=>{startupTaskEnabled=state.enabled;return {available:true,enabled:state.enabled,blocked:state.blocked}}

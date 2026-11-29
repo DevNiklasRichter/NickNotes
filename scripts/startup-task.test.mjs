@@ -11,14 +11,20 @@ test('startup task states map to on, off and blocked',()=>{
   assert.throws(()=>startupTaskState(''),/Autostart-Zustand/)
 })
 
-test('each call names the declared task and the requested action',async()=>{
+test('the backend helper is asked for the action and answers with its exit code',async()=>{
   const calls=[]
-  const task=createStartupTask({run:async args=>{calls.push(args.at(-1));return calls.length===2?'Enabled':'Disabled'}})
+  const exits=[10,12,10,11]
+  const task=createStartupTask({executable:'backend.exe',run:async(executable,args)=>{calls.push([executable,...args]);return {code:exits[calls.length-1],message:''}}})
   assert.equal((await task.state()).enabled,false)
   assert.equal((await task.enable()).enabled,true)
   await task.disable()
-  assert.match(calls[0],/-TaskId 'NickNotesService' -Action 'state'$/)
-  assert.match(calls[1],/-Action 'enable'$/)
-  assert.match(calls[2],/-Action 'disable'$/)
-  assert.ok(calls[0].includes('IAsyncOperation`1'))
+  assert.deepEqual(await task.state(),{enabled:false,blocked:'user'})
+  assert.deepEqual(calls.slice(0,3),[['backend.exe','--startup-task','state'],['backend.exe','--startup-task','enable'],['backend.exe','--startup-task','disable']])
+})
+
+test('helper failures surface its message',async()=>{
+  const task=createStartupTask({executable:'backend.exe',run:async()=>({code:2,message:'Element nicht gefunden'})})
+  await assert.rejects(task.state(),/Autostart nicht erreichbar: Element nicht gefunden/)
+  const silent=createStartupTask({executable:'backend.exe',run:async()=>({code:2,message:''})})
+  await assert.rejects(silent.state(),/Code 2/)
 })

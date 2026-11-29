@@ -1,24 +1,12 @@
 import {execFile} from 'node:child_process'
-import path from 'node:path'
 
 // MSIX ignores registry Run entries; the package declares a startup task (build/appx-extensions.xml) instead.
-// Electron has no WinRT access, so Windows PowerShell 5.1 (WinRT projection built in) runs inside the package
-// context of the app and reads or switches the task.
+// Electron has no WinRT access, and child processes outside the package folder (e.g. Windows PowerShell) lose
+// the package identity Windows requires to see the task. The backend executable lies inside the package, so it
+// reads and switches the task (src/backend/startup_task.py) and answers with its exit code.
 export const STARTUP_TASK_ID='NickNotesService'
-
-const SCRIPT=String.raw`
-param([string]$TaskId,[string]$Action)
-$ErrorActionPreference='Stop'
-Add-Type -AssemblyName System.Runtime.WindowsRuntime
-$asTask=[System.WindowsRuntimeSystemExtensions].GetMethods()|Where-Object{$_.Name -eq 'AsTask' -and $_.GetParameters().Count -eq 1 -and $_.GetParameters()[0].ParameterType.Name -eq 'IAsyncOperation${'`'}1'}|Select-Object -First 1
-function Wait-Operation($operation,[Type]$type){$task=$asTask.MakeGenericMethod($type).Invoke($null,@($operation));[void]$task.Wait(15000);$task.Result}
-$null=[Windows.ApplicationModel.StartupTask,Windows.ApplicationModel,ContentType=WindowsRuntime]
-$task=Wait-Operation ([Windows.ApplicationModel.StartupTask]::GetAsync($TaskId)) ([Windows.ApplicationModel.StartupTask])
-if($Action -eq 'enable'){$state=Wait-Operation ($task.RequestEnableAsync()) ([Windows.ApplicationModel.StartupTaskState])}
-elseif($Action -eq 'disable'){$task.Disable();$state=$task.State}
-else{$state=$task.State}
-[Console]::Out.Write([string]$state)
-`
+const EXIT_STATE_BASE=10
+const STATES=['Disabled','DisabledByUser','Enabled','DisabledByPolicy','EnabledByPolicy']
 
 /** Maps a WinRT StartupTaskState to what the settings show; only the user or a policy can lift a block. */
 export function startupTaskState(raw){
@@ -30,15 +18,18 @@ export function startupTaskState(raw){
   throw new Error(`Unbekannter Autostart-Zustand: ${value||'(leer)'}`)
 }
 
-export function createStartupTask({taskId=STARTUP_TASK_ID,run=runPowerShell}={}){
-  const call=async action=>startupTaskState(await run(['-NoProfile','-NonInteractive','-ExecutionPolicy','Bypass','-Command',`& {${SCRIPT}} -TaskId '${taskId}' -Action '${action}'`]))
+/** `executable` is the packaged backend; `run` resolves its exit code (injectable for tests). */
+export function createStartupTask({executable,run=runHelper}={}){
+  const call=async action=>{
+    const {code,message}=await run(executable,['--startup-task',action])
+    const state=STATES[code-EXIT_STATE_BASE]
+    if(!state)throw new Error(`Autostart nicht erreichbar${message?`: ${message}`:` (Code ${code})`}`)
+    return startupTaskState(state)
+  }
   return {state:()=>call('state'),enable:()=>call('enable'),disable:()=>call('disable')}
 }
 
-function runPowerShell(args){
-  const executable=path.join(process.env.SystemRoot||'C:\\Windows','System32','WindowsPowerShell','v1.0','powershell.exe')
-  return new Promise((resolve,reject)=>execFile(executable,args,{windowsHide:true,timeout:20000},(error,stdout,stderr)=>{
-    if(error)reject(new Error(String(stderr||error.message).trim()))
-    else resolve(stdout)
-  }))
+function runHelper(executable,args){
+  return new Promise(resolve=>execFile(executable,args,{windowsHide:true,timeout:20000},(error,_stdout,stderr)=>
+    resolve({code:error?(typeof error.code==='number'?error.code:-1):0,message:String(stderr||(error&&typeof error.code!=='number'?error.message:'')).trim()})))
 }

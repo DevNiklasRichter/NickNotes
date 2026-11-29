@@ -51,10 +51,13 @@ Ersetzen der Dateien; die Deinstallation entfernt den Autostart. Im Store-Paket
 (MSIX, `process.windowsStore`) ersetzt die im Manifest deklarierte Startaufgabe
 `NickNotesService` (`build/appx-extensions.xml`, standardmaessig aus) den
 Registry-Eintrag. MSIX kann keine Argumente uebergeben; das gepackte Backend ohne
-Argumente laeuft deshalb als Dienst. Die App liest und schaltet die Aufgabe ueber
-Windows PowerShell 5.1 (WinRT `StartupTask`, `src/desktop/startup-task.mjs`);
-hat der Benutzer sie in Windows abgeschaltet, kann nur er sie dort wieder
-einschalten.
+Argumente laeuft deshalb als Dienst. Die Aufgabe sehen nur Prozesse mit
+Paketidentitaet; von der App gestartete Programme ausserhalb des Paketordners
+(etwa Windows PowerShell) verlieren sie. Die App ruft deshalb das gepackte
+Backend mit `--startup-task state|enable|disable` auf (`src/desktop/startup-task.mjs`
+→ `src/backend/startup_task.py`, WinRT `StartupTask` ueber ctypes); das Ergebnis
+kommt als Exit-Code. Hat der Benutzer die Aufgabe in Windows abgeschaltet, kann
+nur er sie dort wieder einschalten.
 
 | Modul (`src/backend`) | Zustaendigkeit |
 | --- | --- |
@@ -65,6 +68,7 @@ einschalten.
 | `use_cases.py` | Mehrschrittige Ablaeufe: Oeffnen, Speichern, Umbenennen, Verschieben, Fokus, Import. |
 | `session.py` | `RuntimeState`, `VaultSession`, `SessionRegistry`, Operationssperre, Sessiongeneration, `@coordinated`, `ProgressTracker`. |
 | `server.py`, `service_control.py` | Dienstmodus, `service.json`, Besitzer-Watchdog, geordnetes Beenden. |
+| `startup_task.py` | Startaufgabe des Store-Pakets lesen und schalten (kurzer Hilfsaufruf, kein Server). |
 | `commands.py`, `contracts.py`, `errors.py` | Eingaben, Antworten, Domain-Fehler. |
 | `nicknotes_backend/vault.py` | Fachlogik auf Dateien: Notizen, Tasks, Tags, Medien, Link-Rewrite, Migration. |
 | `nicknotes_backend/indexer.py` | SQLite-Projektion und Volltextsuche. |
@@ -461,9 +465,11 @@ Release-Text der angebotenen Version vor dem Download.
 - `npm run package:win`: PyInstaller onedir + Electron x64, offline, pro
   Benutzer, als NSIS-Installer und als MSIX fuer den Microsoft Store. Auf dem
   Zielgeraet sind Node/Python nicht erforderlich. Profil standardmaessig
-  `%APPDATA%/NickNotes`, NoteBase separat gewaehlt. Im MSIX leitet Windows
-  Schreibzugriffe auf `%APPDATA%`/`%LOCALAPPDATA%` in den Paketordner um; die
-  Deinstallation entfernt sie, die NoteBase bleibt. Das Store-Paket aktualisiert
+  `%APPDATA%/NickNotes`, NoteBase separat gewaehlt. Im MSIX legt Windows neue
+  Dateien unter `%APPDATA%`/`%LOCALAPPDATA%` im Paketordner ab und entfernt sie
+  bei der Deinstallation; schon vorhandene Dateien (etwa aus einer frueheren
+  NSIS-Installation) liest und aendert das Paket an Ort und Stelle. Die NoteBase
+  bleibt in jedem Fall. Das Store-Paket aktualisiert
   sich nur ueber den Store, der eigene Updater ist dort aus.
 - `stage:app` nimmt nur die expliziten Desktop-Abhaengigkeiten `electron-updater`,
   `semver`, `yaml` auf. `verify:package`, `verify:msix`, `smoke:desktop`,

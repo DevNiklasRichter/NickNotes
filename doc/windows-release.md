@@ -61,13 +61,18 @@ SmartScreen-Warnung).
   signieren, dessen Antragsteller dem `publisher` entspricht. Vor der Einreichung das Windows App Certification Kit (Windows SDK)
   auf das Paket anwenden.
 
-Noch nicht auf einem installierten MSIX geprueft: Schalten der Startaufgabe aus
-der App, Start des Dienstes bei der Anmeldung, Store-Update bei laufendem Dienst,
-OneNote-Import und Datenablage im umgeleiteten Profil. Wer vom NSIS-Installer auf
-das Store-Paket wechselt, behaelt seine NoteBase; App-Profil und
-MCP-Freigaben sind im Paket getrennt und muessen neu angelegt werden. Beide
-Fassungen nicht gleichzeitig betreiben: Sie sehen ihre Dienstangaben nicht
-gegenseitig und wuerden denselben Port belegen.
+Am 29.11. mit registriertem Paket geprueft: Start von App und Dienst (beide mit
+Paketidentitaet), Abfragen und Schalten der Startaufgabe. Noch offen: Start des
+Dienstes bei der Anmeldung, Store-Update bei laufendem Dienst, OneNote-Import.
+
+Die Startaufgabe sehen nur Prozesse mit Paketidentitaet. Programme ausserhalb des
+Paketordners, die die App startet (etwa Windows PowerShell), haben keine; deshalb
+schaltet das gepackte Backend die Aufgabe (`--startup-task`).
+
+Wer vom NSIS-Installer auf das Store-Paket wechselt, behaelt NoteBase, App-Profil
+und MCP-Freigaben: Vorhandene Dateien unter `%APPDATA%`/`%LOCALAPPDATA%` nutzt das
+Paket an Ort und Stelle, nur neu angelegte Dateien landen im Paketordner. Beide
+Fassungen nicht gleichzeitig betreiben, sie wuerden denselben Port belegen.
 
 Fuer die Einreichung ausserhalb des Codes noetig: Entwicklerkonto in Partner
 Center (fuer kostenpflichtigen Verkauf laut Microsoft ein Firmenkonto; die
