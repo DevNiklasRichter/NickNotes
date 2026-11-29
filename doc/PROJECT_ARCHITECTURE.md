@@ -75,7 +75,15 @@ geprueft. Als Origin gilt im Paket nur `nicknotes://app`, der Vite-Dev-Server
 (`localhost:5173`) nur in der Entwicklung (`security.allowed_origins`, eine Liste fuer
 CORS und Origin-Pruefung, nicht per Umgebungsvariable erweiterbar). NoteBase-Namen
 folgen beim Anlegen und Umbenennen denselben Windows-Ordnerregeln. Electron verwendet Context Isolation, Sandbox, CSP und `nicknotes://app`;
-IPC akzeptiert nur den App-Hauptframe. Fremde Prozesse auf belegten Ports werden
+IPC akzeptiert nur den App-Hauptframe. Die Electron-Fuses des Pakets
+(`electronFuses` in `electron-builder.yml`, geprueft von `verify:package` ueber
+`scripts/electron-fuses.mjs`) schalten `ELECTRON_RUN_AS_NODE`, `NODE_OPTIONS` und
+`--inspect` ab, laden die App nur aus `app.asar` und pruefen dessen Integritaet.
+Der Paket-Smoke-Test faehrt eine Kopie der EXE mit wieder erlaubtem Inspector
+(Playwright braucht ihn) und loescht sie danach. Der Chromium-Schalter
+`--remote-debugging-port` ist keine Fuse und bleibt fuer den Smoke-Test offen; er
+gibt Zugriff auf den Renderer, also nur dem, der als derselbe Windows-Benutzer
+ohnehin Programme starten kann. Fremde Prozesse auf belegten Ports werden
 nicht beendet. Ohne Hintergrundbetrieb beendet der Besitzer-Watchdog den Dienst mit der App.
 
 **MCP.** Eine Freigabe gilt genau fuer eine NoteBase und besitzt getrenntes
