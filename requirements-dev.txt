@@ -48,7 +48,7 @@ cyclonedx-python-lib==11.12.0
     # via pip-audit
 defusedxml==0.7.1
     # via py-serializable
-fastapi==0.165.0
+fastapi==0.165.1
     # via -r requirements.in
 filelock==4.2.9
     # via cachecontrol
@@ -58,7 +58,7 @@ h11==0.16.0
     #   uvicorn
 httpcore==1.0.9
     # via httpx
-httpx==0.28.1
+httpx==0.29.0
     # via
     #   -r requirements-dev.in
     #   mcp
@@ -136,7 +136,7 @@ python-dotenv==1.2.4
     # via pydantic-settings
 python-multipart==0.0.33
     # via mcp
-pyyaml==6.0.3
+pyyaml==6.0.4
     # via -r requirements.in
 referencing==0.37.0
     # via
@@ -183,7 +183,7 @@ typing-inspection==0.4.5
     #   pydantic-settings
 urllib3==2.8.0
     # via requests
-uvicorn==0.54.0
+uvicorn==0.55.0
     # via
     #   -r requirements.in
     #   mcp
