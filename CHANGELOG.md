@@ -11,8 +11,6 @@ Abschnitt der nächsten Version.
 
 ## [Unreleased]
 
-## [2.1.0-rc.9] - 2026-12-29
-
 ### Neu
 
 - Du kannst jetzt einen Obsidian-Vault oder einen Ordner mit Markdown-Dateien
@@ -21,6 +19,11 @@ Abschnitt der nächsten Version.
   nur gelesen, und ein zweiter Import legt nichts doppelt an.
 - Ein Klick auf einen Anhang (z. B. eine PDF) in einer Notiz zeigt die Datei im
   Windows-Explorer.
+
+## [2.1.0-rc.9] - 2026-12-29
+
+### Neu
+
 - NickNotes wird zusätzlich als Paket für den Microsoft Store gebaut. Diese
   Fassung bekommt Updates über den Store. Der Schalter „Im Hintergrund
   erreichbar“ nutzt dort den Windows-Autostart der App. Hast du ihn in Windows
