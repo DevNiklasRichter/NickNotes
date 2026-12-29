@@ -11,6 +11,8 @@ Abschnitt der nächsten Version.
 
 ## [Unreleased]
 
+## [2.1.0-rc.11] - 2026-12-29
+
 ### Verbessert
 
 - **Schneller mit vielen Notizen**: Umbenennen und Verschieben gehen in großen

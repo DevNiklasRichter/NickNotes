@@ -1,6 +1,6 @@
 # Menues, Tastatur und Entwicklungsstart
 
-Stand: 13. November 2026, Kandidat 2.1.0-rc.10.
+Stand: 29. Dezember 2026, Kandidat 2.1.0-rc.11.
 
 ## Bedienung
 
