@@ -90,6 +90,46 @@
   gap: var(--space-2);
 }
 
+.start-choices {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
+  gap: var(--space-2);
+}
+
+.start-choice {
+  height: auto;
+  display: grid;
+  justify-items: start;
+  align-content: start;
+  gap: 0.35rem;
+  padding: 0.9rem;
+  text-align: left;
+  white-space: normal;
+}
+
+.start-choice small {
+  color: var(--muted);
+  font-size: var(--font-label);
+  font-weight: 400;
+  line-height: 1.35;
+}
+
+.start-existing {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+  color: var(--muted);
+}
+
+.editor-pane-empty-actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: var(--space-2);
+  margin-top: 0.5rem;
+}
+
 .launch-theme-toggle {
   display: inline-flex;
   align-items: center;

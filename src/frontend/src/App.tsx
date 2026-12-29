@@ -52,6 +52,7 @@ import { ExplorerMutationService } from './app/explorerMutationService';
 import { TagManagementService } from './app/tagManagementService';
 import { exportNotePdf } from './app/notePdfExport';
 import { useOperatorNotifications } from './app/operatorNotifications';
+import { StartChoices, type CreateNoteBaseIntent } from './layout/StartChoices';
 import { backupNotice, requestBackup, useWeeklyBackup, type BackupNotice } from './app/backup';
 import { useTaskReminders } from './app/useTaskReminders';
 import { useTagMatchWorkflowState, type TagMatchCandidate } from './app/tagMatchWorkflowState';
@@ -120,6 +121,10 @@ function App() {
     const settingsClosePendingRef = useRef(false);
     const settingsActionsRef = useRef<AppSettingsService | null>(null);
     const [createNoteBaseDialogOpen, setCreateNoteBaseDialogOpen] = useState(false);
+    const [createNoteBaseIntent, setCreateNoteBaseIntent] = useState<CreateNoteBaseIntent>('empty');
+    const [created, setCreated] = useState<{ intent: CreateNoteBaseIntent } | null>(null);
+    const [settingsStartSection, setSettingsStartSection] = useState<'general' | 'imports'>('general');
+    const [launchDraftShown, setLaunchDraftShown] = useState(false);
     const [createNoteBaseParentPath, setCreateNoteBaseParentPath] = useState('');
     const [createNoteBaseName, setCreateNoteBaseName] = useState('');
     const [createNoteBasePending, setCreateNoteBasePending] = useState(false);
@@ -523,6 +528,7 @@ function App() {
             isCreateNoteBasePending: () => createNoteBasePendingRef.current,
             getCreateNoteBaseParentPath: () => createNoteBaseParentPath,
             getCreateNoteBaseName: () => createNoteBaseName,
+            getCreateNoteBaseIntent: () => createNoteBaseIntent,
         },
         writer: {
             setTheme,
@@ -563,12 +569,15 @@ function App() {
             setCreateNoteBaseDialogOpen,
             setCreateNoteBaseParentPath,
             setCreateNoteBaseName,
+            setCreateNoteBaseIntent,
             setCreateNoteBasePending: (pending) => {
                 createNoteBasePendingRef.current = pending;
                 setCreateNoteBasePending(pending);
             },
             setCreateNoteBaseError,
         },
+        getDefaultParentPath: async () => await window.nicknotes?.defaultNoteBaseFolder?.().catch(() => '') ?? '',
+        onNoteBaseCreated: (intent) => setCreated({ intent }),
         pickDirectory: async () => {
             if (!window.nicknotes?.selectDirectory) {
                 return window.prompt('Bitte absoluten Pfad eingeben:') || null;
@@ -701,7 +710,8 @@ function App() {
     };
     const discardSettings = appSettingsService.discardSettings;
     const requestSaveSettings = () => {void saveSettings();};
-    const openSettingsDialog = appSettingsService.openSettingsDialog;
+    const openSettingsDialog = () => {setSettingsStartSection('general');appSettingsService.openSettingsDialog()};
+    const openImport = () => {setSettingsStartSection('imports');appSettingsService.openSettingsDialog()};
     const closeSettingsDialog = () => {
         commitFocusedSettingsField();
         void settingsActionsRef.current?.closeSettingsDialog();
@@ -2527,12 +2537,12 @@ function App() {
         ...(showCaptureInline ? { '--capture-inline-height': `${captureInlineHeight}px` } : {}),
     } as CSSProperties;
     const createNoteBaseDialog = createNoteBaseDialogOpen ? <CreateNoteBaseDialog
-      name={createNoteBaseName} parentPath={createNoteBaseParentPath}
+      intent={createNoteBaseIntent} name={createNoteBaseName} parentPath={createNoteBaseParentPath}
       pending={createNoteBasePending} error={createNoteBaseError} suspended={Boolean(tagActionDialog)}
       onNameChange={setCreateNoteBaseName}
       onParentPathChange={setCreateNoteBaseParentPath} onChooseDirectory={chooseCreateNoteBaseParentDirectory}
       onSubmit={submitCreateNoteBaseDialog} onClose={closeCreateNoteBaseDialog} /> : null;
-    const settingsDialog = settingsDialogOpen ? (<Suspense fallback={<p role="status">Einstellungen werden geladen ...</p>}><SettingsEditorPanel theme={theme} backendUrl={backendUrl} vaultLoaded={vaultLoaded} sidebarOpen={sidebarOpen} explorerOptions={explorerOptions} statusBarPrefs={statusBarPrefs} taskFeatureSettings={taskFeatureSettings} settingsDirty={settingsDirty} saving={settingsSaving} saveError={settingsSaveError} suspended={Boolean(tagActionDialog)} onClose={closeSettingsDialog} setSidebarOpen={setSidebarOpen} setExplorerOptions={setExplorerOptions} setStatusBarPrefs={setStatusBarPrefs} setTaskFeatureSettings={setTaskFeatureSettings} onThemeChange={appSettingsService.setThemeMode} onSave={requestSaveSettings} onDiscard={discardSettings} onImportComplete={handleImportComplete} onShowImported={path => {closeSettingsDialog(); revealGraphNodePath(path);}}/></Suspense>) : null;
+    const settingsDialog = settingsDialogOpen ? (<Suspense fallback={<p role="status">Einstellungen werden geladen ...</p>}><SettingsEditorPanel initialSection={settingsStartSection} theme={theme} backendUrl={backendUrl} vaultLoaded={vaultLoaded} sidebarOpen={sidebarOpen} explorerOptions={explorerOptions} statusBarPrefs={statusBarPrefs} taskFeatureSettings={taskFeatureSettings} settingsDirty={settingsDirty} saving={settingsSaving} saveError={settingsSaveError} suspended={Boolean(tagActionDialog)} onClose={closeSettingsDialog} setSidebarOpen={setSidebarOpen} setExplorerOptions={setExplorerOptions} setStatusBarPrefs={setStatusBarPrefs} setTaskFeatureSettings={setTaskFeatureSettings} onThemeChange={appSettingsService.setThemeMode} onSave={requestSaveSettings} onDiscard={discardSettings} onImportComplete={handleImportComplete} onShowImported={path => {closeSettingsDialog(); revealGraphNodePath(path);}}/></Suspense>) : null;
     const tagMatchWorkflowModal = tagMatchWorkflow.open ? <TagMatchDialog
       loading={tagMatchWorkflow.loading} applying={tagMatchWorkflow.applying}
       error={tagMatchWorkflow.error} status={tagMatchWorkflow.status} needsRescan={tagMatchWorkflow.needsRescan}
@@ -2749,6 +2759,16 @@ function App() {
     const executeCommand=useAppCommands(appCommands,setError,settingsDialogOpen);
     // Commands from outside the window, e.g. "Fokuszeit starten" in the tray menu.
     const runExternalCommand=useEffectEvent((command:string)=>{if(command==='focusTimer')void executeCommand('focusTimer')});
+    // Runs with the closures of the loaded NoteBase, not with those of the dialog that created it.
+    const continueAfterCreate=useEffectEvent((intent:CreateNoteBaseIntent)=>{
+        if(intent==='import')openImport();
+        if(intent==='example'){setEditorPanelOpen(true);void openNoteInTab(`${vaultPath}\\Start hier.md`,'Start hier')}
+    });
+    useEffect(()=>{
+        if(!created)return;
+        const frame=window.requestAnimationFrame(()=>continueAfterCreate(created.intent));
+        return()=>window.cancelAnimationFrame(frame);
+    },[created]);
     useWeeklyBackup({ backendUrl, vaultPath: vaultLoaded ? vaultPath : '', onDone: showBackupNotice, onFailed: setWarnMessage });
     useTaskReminders({
         backendUrl,
@@ -2783,6 +2803,9 @@ function App() {
     const noteBaseProgressPath = noteBaseOpenStatus?.currentPath
         ? getRelativeVaultPath(noteBaseOpenStatus.currentPath, vaultPath)
         : '';
+    // Until a NoteBase was opened on this device, the start screen explains the ways in. A draft from the start-up page stays visible.
+    const firstStart = recentNoteBases.length === 0;
+    if (!vaultLoaded && captureText && !launchDraftShown) setLaunchDraftShown(true);
     if (!vaultLoaded) {
         return (<div className="window-frame">
         <TooltipLayer/>
@@ -2791,9 +2814,9 @@ function App() {
           <div className="launch-shell">
             <div className="launch-card">
               <h1>Willkommen bei NickNotes</h1>
-              <p>Öffne eine vorhandene NoteBase oder lege eine neue an.</p>
+              {firstStart ? <StartChoices disabled={Boolean(noteBaseOpenStatus?.active)} onChoose={intent => void appLifecycleService.startNoteBase(intent)} onOpenExisting={() => void pickAndOpenVault()}/> : <p>Öffne eine vorhandene NoteBase oder lege eine neue an.</p>}
 
-              <div className="launch-actions">
+              {firstStart ? null : <div className="launch-actions">
                 <button className="primary" onClick={() => void pickAndOpenVault()} disabled={noteBaseOpenStatus?.active}>
                   NoteBase öffnen
                 </button>
@@ -2804,10 +2827,10 @@ function App() {
                   <LucideNamedIcon name={theme === 'dark' ? 'Moon' : 'Sun'} size={14}/>
                   {theme === 'dark' ? 'Dunkel' : 'Hell'}
                 </button>
-              </div>
-              <label htmlFor="launch-capture-draft" className="field-label">Schnellerfassungsentwurf</label>
+              </div>}
+              {firstStart && !launchDraftShown ? null : <><label htmlFor="launch-capture-draft" className="field-label">Schnellerfassungsentwurf</label>
               <textarea id="launch-capture-draft" data-launch-capture value={captureText} onChange={event=>setCaptureText(event.target.value)} rows={7} placeholder="Gedanken festhalten, während die NoteBase geladen wird …"/>
-              <small>Der Entwurf bleibt lokal erhalten. Nach dem Laden einer NoteBase kannst du ihn über Schnellerfassung absenden.</small>
+              <small>Der Entwurf bleibt lokal erhalten. Nach dem Laden einer NoteBase kannst du ihn über Schnellerfassung absenden.</small></>}
 
               {noteBaseOpenStatus?.active || noteBaseOpenStatus?.done ? (<div className="launch-progress" role="status" aria-live="polite">
                   <div className="launch-progress-header">
@@ -2905,7 +2928,7 @@ function App() {
       <section className="main-region">
         <div ref={workspaceGridRef} className={workspaceGridClassName} style={workspaceGridStyle}>
           <div className="workspace-main-row">
-            {editorPanelOpen ? (<EditorWorkspaceLayout toolbarStart={<FocusTimerToolbarButton controls={focusTimer} onStartFree={startFreeFocusTimer}/>} writingMode={writingMode} onToggleWritingMode={()=>void executeCommand('writingMode')} workspace={workspaceState} paneTabs={paneTabs} paneActiveTabs={paneActiveTabs} activePaneId={activePaneId} disableSave={!activeTab || !appCommands.some(command => command.id === 'save' && command.enabled)} disableReveal={activeTab?.kind !== 'note'} onSaveActive={() => {
+            {editorPanelOpen ? (<EditorWorkspaceLayout emptyPaneActions={counts.notes+counts.openTasks+counts.doneTasks===0?<div className="editor-pane-empty-actions"><button className="primary" onClick={()=>void executeCommand('newNote')}>Erste Notiz schreiben</button><button onClick={openImport}>Notizen importieren</button></div>:undefined} toolbarStart={<FocusTimerToolbarButton controls={focusTimer} onStartFree={startFreeFocusTimer}/>} writingMode={writingMode} onToggleWritingMode={()=>void executeCommand('writingMode')} workspace={workspaceState} paneTabs={paneTabs} paneActiveTabs={paneActiveTabs} activePaneId={activePaneId} disableSave={!activeTab || !appCommands.some(command => command.id === 'save' && command.enabled)} disableReveal={activeTab?.kind !== 'note'} onSaveActive={() => {
                 void executeCommand('save');
             }} onRevealActive={revealActiveNoteInExplorer} onToggleSplitMode={toggleSplitView} onCloseEditorPanel={toggleEditorPanel} onSetSplitRatio={(nextRatio) => {
                 dispatchWorkspace({

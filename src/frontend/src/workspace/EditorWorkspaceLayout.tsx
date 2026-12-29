@@ -26,6 +26,8 @@ export type ExternalNoteDropPayload = {
 type EditorWorkspaceLayoutProps = {
   /** Actions shown first in the toolbar above the editor. */
   toolbarStart?: ReactNode
+  /** Offered below "Keine Notiz geöffnet", e.g. in an empty NoteBase. */
+  emptyPaneActions?: ReactNode
   writingMode: boolean
   onToggleWritingMode: () => void
   workspace: WorkspaceState
@@ -97,13 +99,14 @@ function clamp(value: number, min: number, max: number): number {
   return Math.max(min, Math.min(max, value))
 }
 
-function EmptyPanePlaceholder() {
+function EmptyPanePlaceholder({ actions }: { actions?: ReactNode }) {
   return (
     <div className="editor-pane-empty">
       <span className="editor-pane-empty-glyph" aria-hidden="true">
         <LucideNamedIcon name="FileText" size={18} />
       </span>
       <p>Keine Notiz geöffnet</p>
+      {actions}
     </div>
   )
 }
@@ -121,6 +124,7 @@ function isDraggableWorkspaceTab(tab: NoteTab): boolean {
 
 export function EditorWorkspaceLayout({
   toolbarStart,
+  emptyPaneActions,
   writingMode,
   onToggleWritingMode,
   workspace,
@@ -633,7 +637,7 @@ export function EditorWorkspaceLayout({
       >
         {showTabBar ? renderPaneTabBar(paneId) : null}
 
-        <div className="workspace-pane-content">{activeTab?.conflict && <p className="graph-warning" role="alert">Die gespeicherte Notiz hat sich geändert. Dein Entwurf bleibt erhalten. Kopiere ihn vor dem erneuten Laden; Speichern überschreibt die externe Fassung nicht.</p>}{activeTab ? renderPaneContent(paneId, activeTab) : <EmptyPanePlaceholder />}</div>
+        <div className="workspace-pane-content">{activeTab?.conflict && <p className="graph-warning" role="alert">Die gespeicherte Notiz hat sich geändert. Dein Entwurf bleibt erhalten. Kopiere ihn vor dem erneuten Laden; Speichern überschreibt die externe Fassung nicht.</p>}{activeTab ? renderPaneContent(paneId, activeTab) : <EmptyPanePlaceholder actions={emptyPaneActions} />}</div>
       </article>
     )
   }

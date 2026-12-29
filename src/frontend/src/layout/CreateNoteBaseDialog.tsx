@@ -1,10 +1,18 @@
 import {useId} from 'react'
 import {createPortal} from 'react-dom'
 import {trapDialogTab, useDialogFocus} from '../ui/useDialogFocus'
+import type {CreateNoteBaseIntent} from './StartChoices'
 import './CreateNoteBaseDialog.css'
 
-export function CreateNoteBaseDialog({name, parentPath, pending, error, suspended,
+const TEXTS: Record<CreateNoteBaseIntent, {title: string; description: string; submit: string}> = {
+  empty: {title: 'Neue NoteBase erstellen', description: 'Lege Name und Speicherort für die neue NoteBase fest.', submit: 'NoteBase erstellen'},
+  import: {title: 'NoteBase für deine Notizen', description: 'Lege fest, wohin deine Notizen kommen. Danach wählst du aus, was importiert wird.', submit: 'Weiter zum Import'},
+  example: {title: 'Beispiel anlegen', description: 'NickNotes legt einen neuen Ordner mit ein paar erfundenen Notizen an. Du kannst ihn jederzeit löschen.', submit: 'Beispiel anlegen'},
+}
+
+export function CreateNoteBaseDialog({intent, name, parentPath, pending, error, suspended,
   onNameChange, onParentPathChange, onChooseDirectory, onSubmit, onClose}: {
+  intent: CreateNoteBaseIntent
   name: string
   parentPath: string
   pending: boolean
@@ -28,8 +36,8 @@ export function CreateNoteBaseDialog({name, parentPath, pending, error, suspende
         if (event.key === 'Escape') {event.preventDefault(); close(); return}
         trapDialogTab(event)
       }}>
-      <header className="sidebar-header-row"><h3 id={`${id}-title`}>Neue NoteBase erstellen</h3></header>
-      <p className="muted-copy" id={`${id}-description`}>Lege Name und Speicherort für die neue NoteBase fest.</p>
+      <header className="sidebar-header-row"><h3 id={`${id}-title`}>{TEXTS[intent].title}</h3></header>
+      <p className="muted-copy" id={`${id}-description`}>{TEXTS[intent].description}</p>
       {error ? <p className="create-notebase-error" role="alert">{error}</p> : null}
       <form onSubmit={event => {event.preventDefault(); if (!pending) void onSubmit()}}>
         <fieldset className="create-notebase-form" disabled={pending}>
@@ -42,7 +50,7 @@ export function CreateNoteBaseDialog({name, parentPath, pending, error, suspende
           </div>
           <div className="create-notebase-modal-actions">
             <button type="button" onClick={close}>Abbrechen</button>
-            <button type="submit" className="primary">{pending ? 'Bitte warten …' : 'NoteBase erstellen'}</button>
+            <button type="submit" className="primary">{pending ? 'Bitte warten …' : TEXTS[intent].submit}</button>
           </div>
         </fieldset>
       </form>

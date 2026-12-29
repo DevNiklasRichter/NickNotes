@@ -440,6 +440,8 @@ app.whenReady().then(async () => {
     closeGuards.get(event.sender.id)?.receiveSaveResult(payload)
   })
 
+  handle('app:defaultNoteBaseFolder', () => app.getPath('documents'))
+
   handle('dialog:selectDirectory', async () => {
     const result = await dialog.showOpenDialog({
       properties: ['openDirectory'],
