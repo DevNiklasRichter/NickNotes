@@ -15,7 +15,7 @@ from datetime import date, datetime, timedelta
 from pathlib import Path
 from typing import Any, Callable
 
-from .markdown_io import document_snapshots, parse_markdown, snapshot_operation, prefetch_markdown
+from .markdown_io import MarkdownSnapshot, document_snapshots, parse_markdown, prefetch_markdown, read_markdown_snapshot, snapshot_operation
 from .projection_registry import INDEXER_SCHEMA_VERSION
 from .recurrence import format_repeat, parse_repeat
 from .reminders import normalize_remind_at
@@ -60,6 +60,7 @@ def batch_projection(function):
 class VaultIndexer:
     def __init__(self, db_path: Path):
         self._batch_depth = 0
+        self._orphan_tags_pending = False
         self.db_path = db_path
         self._lock = threading.RLock()
         Path(db_path).parent.mkdir(parents=True, exist_ok=True)
@@ -90,6 +91,8 @@ class VaultIndexer:
             try:
                 yield
                 if outermost:
+                    if self._orphan_tags_pending:
+                        self._delete_orphan_tags(self.conn.cursor())
                     self.conn.commit()
             except Exception:
                 if outermost:
@@ -97,6 +100,8 @@ class VaultIndexer:
                 raise
             finally:
                 self._batch_depth -= 1
+                if outermost:
+                    self._orphan_tags_pending = False
 
     def close(self) -> None:
         with self._lock:
@@ -538,20 +543,21 @@ class VaultIndexer:
 
     def _reindex_source(self, resolved: Path) -> dict[str, int]:
         """Reindex one file that the inventory has already accepted as a source."""
-        meta, _ = parse_markdown(resolved)
+        snapshot = read_markdown_snapshot(resolved)
+        meta = snapshot.metadata
         kind = str(meta.get('type', 'note')).lower().replace('-', '_')
         if kind in {'tag_index', 'task_link'}:
             self.remove_projection_for_path(str(resolved))
-            self._record_file(resolved)
+            self._record_file(resolved, snapshot)
             return {"notes": 0, "tasks": 0}
         self.remove_projection_for_path(str(resolved))
-        count = self._index_note_markdown(resolved)
-        self._record_file(resolved)
+        count = self._index_note_markdown(resolved, snapshot)
+        self._record_file(resolved, snapshot)
         return {"notes": count, "tasks": int(kind == 'task')}
 
-    def _record_file(self, path):
-        stat=path.stat()
-        self.conn.execute('INSERT INTO indexed_files(path,mtime_ns,size) VALUES (?,?,?) ON CONFLICT(path) DO UPDATE SET mtime_ns=excluded.mtime_ns,size=excluded.size',(str(path),stat.st_mtime_ns,stat.st_size))
+    def _record_file(self, path, snapshot):
+        """Remember the state that was indexed; a later change to the file is then noticed."""
+        self.conn.execute('INSERT INTO indexed_files(path,mtime_ns,size) VALUES (?,?,?) ON CONFLICT(path) DO UPDATE SET mtime_ns=excluded.mtime_ns,size=excluded.size',(str(path),snapshot.mtime_ns,snapshot.size))
         self._commit()
 
     @batch_projection
@@ -581,12 +587,14 @@ class VaultIndexer:
         return {'notes':self.conn.execute('SELECT COUNT(*) FROM notes').fetchone()[0], 'tasks':self.conn.execute('SELECT COUNT(*) FROM tasks').fetchone()[0], 'changed':len(changed), 'deleted':len(deleted)}
 
     def _prune_orphan_tags(self, cur: sqlite3.Cursor) -> None:
-        cur.execute(
-            """
-            DELETE FROM tags
-            WHERE id NOT IN (SELECT DISTINCT tag_id FROM note_tags);
-            """
-        )
+        """Within a batch the tags are checked once at its end, not after every file."""
+        if self._batch_depth:
+            self._orphan_tags_pending = True
+        else:
+            self._delete_orphan_tags(cur)
+
+    def _delete_orphan_tags(self, cur: sqlite3.Cursor) -> None:
+        cur.execute("DELETE FROM tags WHERE NOT EXISTS (SELECT 1 FROM note_tags WHERE note_tags.tag_id = tags.id);")
 
     def get_all_tags(self) -> list[dict[str, Any]]:
         with self._lock:
@@ -1001,25 +1009,23 @@ class VaultIndexer:
         self.clear_all()
         notes_indexed = tasks_indexed = 0
         for processed, (path, kind) in enumerate(parsed, 1):
-            notes_indexed += self._index_note_markdown(path)
-            self._record_file(path)
+            snapshot = read_markdown_snapshot(path)
+            notes_indexed += self._index_note_markdown(path, snapshot)
+            self._record_file(path, snapshot)
             tasks_indexed += int(kind == 'task')
             if progress_callback:
                 progress_callback('Markdown wird indexiert ...', processed, len(parsed), str(path))
         return {"notes": notes_indexed, "tasks": tasks_indexed}
 
-    def _index_note_markdown(self, file_path: Path) -> int:
-        meta, body = parse_markdown(file_path)
+    def _index_note_markdown(self, file_path: Path, snapshot: MarkdownSnapshot) -> int:
+        meta, body = snapshot.metadata, snapshot.body
         note_id = str(meta.get("id", "")).strip()
         if not note_id:
             digest = hashlib.sha1(str(file_path).encode("utf-8")).hexdigest()[:16]
             note_id = f"note_{digest}"
 
-        stat = file_path.stat()
-        fallback_created = datetime.fromtimestamp(stat.st_ctime).isoformat(timespec="seconds")
-        fallback_updated = datetime.fromtimestamp(stat.st_mtime).isoformat(timespec="seconds")
-        created_at = str(meta.get("created_at", fallback_created))
-        updated_at = str(meta.get("updated_at", fallback_updated))
+        created_at = str(meta["created_at"]) if "created_at" in meta else datetime.fromtimestamp(file_path.stat().st_ctime).isoformat(timespec="seconds")
+        updated_at = str(meta["updated_at"]) if "updated_at" in meta else datetime.fromtimestamp(snapshot.mtime_ns / 1_000_000_000).isoformat(timespec="seconds")
         note_type = str(meta.get("type", "note")).strip() or "note"
         normalized_note_type = note_type.lower().replace("-", "_").replace(" ", "_")
 

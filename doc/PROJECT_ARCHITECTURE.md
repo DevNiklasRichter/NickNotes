@@ -1,6 +1,6 @@
 # NickNotes Projektarchitektur
 
-Stand: 13. November 2026, Windows-Kandidat 2.1.0-rc.10. Dieses Dokument beschreibt
+Stand: 29. Dezember 2026, Windows-Kandidat 2.1.0-rc.11. Dieses Dokument beschreibt
 den Ist-Zustand: Grenzen, Zustaendigkeiten und Regeln. Verlauf, Messwerte und
 Abnahmenachweise einzelner Aenderungen stehen in den verlinkten Dokumenten unter
 `doc/` und in der Git-Historie, nicht hier.
@@ -465,14 +465,18 @@ noch alle zehn Sekunden; der Renderer pausiert seine Abfrage, solange das Fenste
 verborgen ist. Der eingelesene Graph bleibt im Speicher, solange
 `graph-index.json` unverändert ist. Ein Save ohne Änderung an ID, Titel, Tags
 oder Verweisen fasst den Graph nicht an; Umbenennen und Verschieben
-aktualisieren nur die betroffenen Dateien (ab neun umgeschriebenen Notizen
-Vollaufbau). Der Erstaufbau liest Quelldateien stapelweise parallel.
-`scripts/benchmark-notebase.py` misst Öffnen, Speichern und Umbenennen auf einem
+lesen nur die betroffenen Dateien und lösen die Verweise einmal neu auf
+(`update_graph_index_for_files`); das gilt auch für Notizen, deren Verweise ein
+neuer Titel umgeschrieben hat. Beim Umschreiben prüft `link_mention_filter` den
+Rohtext jeder Notiz auf den gesuchten Namen und zerlegt nur mögliche Treffer.
+Tag-Seiten werden nur geschrieben, wenn sich ihr Inhalt ändert. Der Erstaufbau liest Quelldateien stapelweise parallel.
+`scripts/benchmark-notebase.py` misst Öffnen, Speichern (Text, Links/Tags) und Umbenennen auf einem
 synthetischen Bestand.
 
 Bekannte Grenzen: Ein Save mit geänderten Tags oder Verweisen löst alle Verweise
-neu auf und schreibt `graph-index.json` vollständig. Link-Rewrite beim
-Umbenennen liest jede Notiz.
+neu auf und schreibt `graph-index.json` vollständig. Umbenennen liest den
+Rohtext jeder Notiz. Beim ersten Öffnen überwiegen Dateizugriff und Aufbau des
+Suchindex.
 
 ## Frontend
 

@@ -221,11 +221,14 @@ class SaveNoteContentUseCase:
         with service.state.projection_lock:
             result = vault.save_note_document(req.path, req.content, indexer)
             tag_groups = vault.sync_tag_groups_with_index(indexer) if result.get("tag_rebuild_required") else None
+            # A new title renames the file, which rewrites the links in other notes.
+            link_rewrite = vault.consume_last_link_rewrite_result()
             graph_status = service.update_graph_after_note_save(
                 vault=vault,
                 saved_path=Path(result["path"]),
                 previous_path=normalized_path,
                 tag_groups=tag_groups,
+                also_changed=link_rewrite["paths"],
             )
             stored = service._resolve_note_request_path(vault=vault, raw_path=result["path"]).read_bytes()
             return {
@@ -238,7 +241,7 @@ class SaveNoteContentUseCase:
                 "tagGroups": tag_groups,
                 "tagGroupsRebuilt": tag_groups is not None,
                 "graphStatus": graph_status,
-                "linkRewrite": vault.consume_last_link_rewrite_result(),
+                "linkRewrite": link_rewrite,
                 "repeatTask": result.get("repeat_task"),
             }
 

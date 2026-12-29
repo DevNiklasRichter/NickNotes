@@ -6,7 +6,7 @@ import unittest
 import uuid
 from pathlib import Path
 
-from src.backend.nicknotes_backend.graph_index import build_graph_index, update_graph_index_for_file, related_files
+from src.backend.nicknotes_backend.graph_index import build_graph_index, update_graph_index_for_files, related_files
 from src.backend.nicknotes_backend.graph_storage import read_graph_index, read_graph_state, write_graph_index, write_graph_state
 from src.backend.nicknotes_backend.graph_watcher import graph_watcher_snapshot
 from src.backend.nicknotes_backend.indexer import VaultIndexer
@@ -342,11 +342,11 @@ class GraphIndexTests(unittest.TestCase):
             encoding="utf-8",
         )
 
-        updated = update_graph_index_for_file(
+        updated = update_graph_index_for_files(
             vault_path=self.vault_path,
             tag_groups=self.vault.read_tag_groups(),
             index=index,
-            file_path=first,
+            changes=[(first, None)],
         )
         payload = updated.to_dict()
         self.assertEqual(payload["files"]["notes/second.md"]["hash"], original_second_hash)
@@ -506,12 +506,11 @@ class GraphIndexTests(unittest.TestCase):
         index = build_graph_index(self.vault_path, self.vault.read_tag_groups())
         missing_path = first.with_name("deleted.md")
 
-        updated = update_graph_index_for_file(
+        updated = update_graph_index_for_files(
             vault_path=self.vault_path,
             tag_groups=self.vault.read_tag_groups(),
             index=index,
-            file_path=missing_path,
-            previous_path=first,
+            changes=[(missing_path, first)],
         )
         payload = updated.to_dict()
         self.assertNotIn("notes/first.md", payload["files"])

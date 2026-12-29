@@ -11,6 +11,19 @@ Abschnitt der nächsten Version.
 
 ## [Unreleased]
 
+## [2.1.0-rc.11] - 2026-12-29
+
+### Verbessert
+
+- **Schneller mit vielen Notizen**: Umbenennen und Verschieben gehen in großen
+  NoteBases deutlich schneller, ebenso das Speichern, wenn sich Titel, Links
+  oder Tags ändern. Auch das erste Öffnen dauert etwas kürzer.
+
+### Behoben
+
+- Hast du den Titel einer Notiz geändert, fehlten im Wissensgraph danach die
+  Verbindungen aus anderen Notizen. Sie bleiben jetzt erhalten.
+
 ## [2.1.0-rc.10] - 2026-12-29
 
 ### Wichtig beim Umstieg

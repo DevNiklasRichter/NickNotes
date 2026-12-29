@@ -1,6 +1,6 @@
 """Times open, reopen, save and rename on a synthetic NoteBase; never opens a personal one.
 
-Usage: python scripts/benchmark-notebase.py [--count 3000] [--profile open|reopen|first-save|save|rename]
+Usage: python scripts/benchmark-notebase.py [--count 3000] [--profile open|reopen|first-save|save|save-links|rename]
 """
 from pathlib import Path
 import argparse
@@ -21,7 +21,7 @@ from src.backend.commands import NoteFileRenameRequest, NoteSaveRequest, VaultCr
 
 parser = argparse.ArgumentParser()
 parser.add_argument('--count', type=int, default=3000)
-parser.add_argument('--profile', choices=['open', 'reopen', 'first-save', 'save', 'rename'], default='')
+parser.add_argument('--profile', choices=['open', 'reopen', 'first-save', 'save', 'save-links', 'rename'], default='')
 parser.add_argument('--callees', default='')
 args = parser.parse_args()
 
@@ -70,6 +70,7 @@ try:
     # The first save adds frontmatter and renames the file to its title; the second is the everyday case.
     first = timed('first-save', lambda: save(root / 'Bereich-00' / 'Notiz-00000.md', '\nErste Änderung.\n'))
     saved = timed('save', lambda: save(first['path'], '\nZweite Änderung.\n'))
+    timed('save-links', lambda: save(saved['path'], '\nSiehe [[Bereich-05/Notiz-00005]] {tag:project/p5}\n'))
     timed('rename', lambda: service.rename_note(NoteFileRenameRequest(path=saved['path'], newName='Umbenannt')))
     for name in ('index.db', 'graph-index.json'):
         timings[name + ' MB'] = round((service.state.vault.local_path / name).stat().st_size / 1e6, 2)

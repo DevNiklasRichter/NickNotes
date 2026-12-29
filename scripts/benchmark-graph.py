@@ -6,7 +6,7 @@ import time
 import uuid
 import sys
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]))
-from src.backend.nicknotes_backend.graph_index import build_graph_index, update_graph_index_for_file, related_files
+from src.backend.nicknotes_backend.graph_index import build_graph_index, update_graph_index_for_files, related_files
 
 parser=argparse.ArgumentParser();parser.add_argument('--count',type=int,default=10000);parser.add_argument('--reuse',type=str,default='');args=parser.parse_args()
 root=Path(args.reuse).resolve() if args.reuse else Path(__file__).resolve().parents[1]/'.tmp'/('graph-benchmark-'+uuid.uuid4().hex)
@@ -17,7 +17,7 @@ if not args.reuse:
 groups=[{'id':'project','tags':[{'id':'shared','displayName':'Shared'}]}]
 started=time.perf_counter();index=build_graph_index(root,groups);full=(time.perf_counter()-started)*1000
 changed=root/'Note-00000.md';changed.write_text(changed.read_text(encoding='utf-8')+'Edited\n',encoding='utf-8')
-started=time.perf_counter();updated=update_graph_index_for_file(vault_path=root,tag_groups=groups,index=index,file_path=changed);single=(time.perf_counter()-started)*1000
+started=time.perf_counter();updated=update_graph_index_for_files(vault_path=root,tag_groups=groups,index=index,changes=[(changed,None)]);single=(time.perf_counter()-started)*1000
 started=time.perf_counter();neighbours=related_files(updated,'file:note-0',50);query=(time.perf_counter()-started)*1000
 assert len(updated.files)==args.count
 assert len(updated.edges)==args.count
