@@ -40,9 +40,9 @@ from .contracts import (
     NoteGroupsResponse,
     NoteMutationResponse,
     NoteMediaResponse,
-    OneNoteImportPreviewResponse,
-    OneNoteImportResponse,
-    OneNoteImportStatusResponse,
+    ImportPreviewResponse,
+    ImportResponse,
+    ImportStatusResponse,
     OperationStatusResponse,
     QuickCaptureFocusTodoResponse,
     ReindexResponse,
@@ -88,8 +88,7 @@ from .commands import (
     NoteGroupRenameRequest,
     NoteMediaAddRequest,
     NoteSaveRequest,
-    OneNoteImportPreviewRequest,
-    OneNoteImportRequest,
+    ImportRequest,
     TagCreateRequest,
     TagDeleteRequest,
     TagGroupDeleteRequest,
@@ -355,19 +354,19 @@ def reindex_notebase() -> dict[str, Any]:
     return backend_api_service.reindex_vault()
 
 
-@app.post("/imports/onenote/preview", response_model=OneNoteImportPreviewResponse)
-def preview_onenote_import(req: OneNoteImportPreviewRequest) -> dict[str, Any]:
-    return backend_api_service.preview_onenote_import(req)
+@app.post("/imports/preview", response_model=ImportPreviewResponse)
+def preview_import(req: ImportRequest) -> dict[str, Any]:
+    return backend_api_service.preview_import(req)
 
 
-@app.post("/imports/onenote/start", response_model=OneNoteImportResponse)
-def start_onenote_import(req: OneNoteImportRequest) -> dict[str, Any]:
-    return backend_api_service.start_onenote_import(req)
+@app.post("/imports/start", response_model=ImportResponse)
+def start_import(req: ImportRequest) -> dict[str, Any]:
+    return backend_api_service.start_import(req)
 
 
-@app.get("/imports/onenote/status", response_model=OneNoteImportStatusResponse)
-def get_onenote_import_status() -> dict[str, Any]:
-    return backend_api_service.get_onenote_import_status()
+@app.get("/imports/status", response_model=ImportStatusResponse)
+def get_import_status() -> dict[str, Any]:
+    return backend_api_service.get_import_status()
 
 
 @app.post("/notebase/rename", response_model=VaultOpenResponse)

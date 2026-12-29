@@ -1,11 +1,12 @@
 import {RecoveryPanel} from './RecoveryPanel';
 import { AgentConnections } from './AgentConnections';
 import { DesktopIntegration } from './DesktopIntegration';
-import { useEffect, useMemo, useRef, useState, type Dispatch, type SetStateAction } from 'react';
+import { useMemo, useRef, useState, type Dispatch, type SetStateAction } from 'react';
 import {createPortal} from 'react-dom';
 import {trapDialogTab, useDialogFocus} from '../ui/useDialogFocus';
 import './SettingsEditorPanel.css';
-import { apiRequest, type NoteGroup, type VaultCounts } from '../app/AppShared';
+import type { ImportResponse } from '../contracts/apiContracts';
+import { ImportPanel, type ImportOperation } from './ImportPanel';
 import type { ExplorerOptions } from '../explorer/types';
 import { LucideNamedIcon } from '../icons/lucideCatalog';
 type ThemeMode = 'light' | 'dark';
@@ -19,45 +20,6 @@ type StatusBarPrefs = {
 type TaskFeatureSettings = {
     advancedTaskHandling: boolean;
     taskTimeManagement: boolean;
-};
-type OneNoteImportPreview = {
-    notebooks: number;
-    sections: number;
-    pages: number;
-    mediaCandidates: number;
-    unsupportedFiles: number;
-    warnings: string[];
-    pagesPreview: Array<{
-        title: string;
-        notebook: string;
-        section: string;
-        sourcePath: string;
-    }>;
-};
-type OneNoteImportResponse = {
-    counts?: VaultCounts;
-    tagGroups?: unknown;
-    groups?: NoteGroup[];
-    import?: {
-        importedPages: number;
-        skippedPages: number;
-        skippedDuplicates?: number;
-        mediaFiles: number;
-        warnings: string[];
-        reportPath: string;
-    };
-};
-type OneNoteImportStatus = {
-    active: boolean;
-    done: boolean;
-    error: string | null;
-    errorCode?: string | null;
-    errorDetails?: Record<string, unknown> | null;
-    phase: string;
-    processed: number;
-    total: number;
-    currentPath: string | null;
-    result?: OneNoteImportResponse | null;
 };
 type SettingsEditorPanelProps = {
     theme: ThemeMode;
@@ -79,7 +41,8 @@ type SettingsEditorPanelProps = {
     onThemeChange: (theme: ThemeMode) => void;
     onSave: () => void;
     onDiscard: () => void;
-    onOneNoteImportComplete: (response: OneNoteImportResponse) => void;
+    onImportComplete: (response: ImportResponse, sourceName: string) => void;
+    onShowImported: (notePath: string) => void;
 };
 type SettingsSectionId = 'agents' | 'general' | 'appearance' | 'imports' | 'layout' | 'explorer' | 'statusbar' | 'tasks';
 const SETTINGS_SECTIONS: Array<{
@@ -140,205 +103,21 @@ const SETTINGS_SECTIONS: Array<{
         icon: 'ListChecks',
     }
 ];
-export function SettingsEditorPanel({ theme, backendUrl, vaultLoaded, sidebarOpen, explorerOptions, statusBarPrefs, taskFeatureSettings, settingsDirty, saving, saveError, suspended, onClose, setSidebarOpen, setExplorerOptions, setStatusBarPrefs, setTaskFeatureSettings, onThemeChange, onSave, onDiscard, onOneNoteImportComplete, }: SettingsEditorPanelProps) {
+export function SettingsEditorPanel({ theme, backendUrl, vaultLoaded, sidebarOpen, explorerOptions, statusBarPrefs, taskFeatureSettings, settingsDirty, saving, saveError, suspended, onClose, setSidebarOpen, setExplorerOptions, setStatusBarPrefs, setTaskFeatureSettings, onThemeChange, onSave, onDiscard, onImportComplete, onShowImported, }: SettingsEditorPanelProps) {
     const [activeSectionId, setActiveSectionId] = useState<SettingsSectionId>('general');
-    const [oneNoteSourcePaths, setOneNoteSourcePaths] = useState<string[]>([]);
-    const [oneNoteTargetFolder, setOneNoteTargetFolder] = useState('');
-    const [oneNotePreview, setOneNotePreview] = useState<OneNoteImportPreview | null>(null);
-    const [oneNoteOperation, setOneNoteOperation] = useState<'picker' | 'preview' | 'import' | null>(null);
-    const oneNotePending = oneNoteOperation !== null;
-    const oneNotePendingRef = useRef(false);
-    const setImportPending = (operation: typeof oneNoteOperation) => {oneNotePendingRef.current = operation !== null; setOneNoteOperation(operation);};
-    const busy = saving || oneNotePending;
+    const [importOperation, setImportOperation] = useState<ImportOperation>(null);
+    // The ref blocks closing and double starts before React has rendered the new state.
+    const importOperationRef = useRef<ImportOperation>(null);
+    const changeImportOperation = (operation: ImportOperation) => {importOperationRef.current = operation; setImportOperation(operation);};
+    const busy = saving || importOperation !== null;
     const root = useDialogFocus({active: !suspended, busy});
     const sectionBody = useRef<HTMLDivElement>(null);
-    const close = () => {if (!saving && !oneNotePendingRef.current && !suspended) onClose();};
+    const close = () => {if (!saving && !importOperationRef.current && !suspended) onClose();};
     const selectSection = (sectionId: SettingsSectionId) => {
         if (busy) return;
         setActiveSectionId(sectionId);
         sectionBody.current?.scrollTo(0, 0);
     };
-    const [oneNoteMessage, setOneNoteMessage] = useState('');
-    const [oneNoteError, setOneNoteError] = useState('');
-    const [oneNoteResultWarnings, setOneNoteResultWarnings] = useState<string[]>([]);
-    const [oneNoteImportStatus, setOneNoteImportStatus] = useState<OneNoteImportStatus | null>(null);
-    const formatOneNoteImportError = (caught: unknown): string => {
-        if (caught instanceof Error) {
-            const text = caught.message || 'Unbekannter Fehler.';
-            try {
-                const payload = JSON.parse(text);
-                const error = (payload as {
-                    error?: {
-                        code?: string;
-                        message?: string;
-                        details?: Record<string, unknown>;
-                    };
-                }).error;
-                const message = error?.message;
-                if (typeof message === 'string' && message.trim()) {
-                    // The backend message already names the cause; codes and raw details stay in the import report.
-                    return message;
-                }
-            }
-            catch {
-                // Fallthrough to plain error text.
-            }
-            return text;
-        }
-        return 'Unbekannter Fehler.';
-    };
-    useEffect(() => {
-        if (oneNoteOperation !== 'import') {
-            return;
-        }
-        let cancelled = false;
-        const poll = async () => {
-            try {
-                const status = await apiRequest<OneNoteImportStatus>(backendUrl, '/imports/onenote/status');
-                if (!cancelled) {
-                    setOneNoteImportStatus(status);
-                }
-            }
-            catch {
-                // The actual import request reports the error; polling is only for progress UI.
-            }
-        };
-        void poll();
-        const timer = window.setInterval(() => void poll(), 500);
-        return () => {
-            cancelled = true;
-            window.clearInterval(timer);
-        };
-    }, [backendUrl, oneNoteOperation]);
-    const chooseOneNoteSources = async () => {
-        if (saving || oneNotePendingRef.current) return;
-        setImportPending('picker');
-        setOneNoteImportStatus(null);
-        try {
-            const selected = await window.nicknotes?.selectImportSources?.();
-            if (!selected || selected.length === 0) {
-                return;
-            }
-            setOneNoteSourcePaths((prev) => {
-                const merged = [...prev];
-                for (const path of selected) {
-                    if (!merged.includes(path)) {
-                        merged.push(path);
-                    }
-                }
-                return merged;
-            });
-            setOneNotePreview(null);
-            setOneNoteMessage('');
-            setOneNoteError('');
-            setOneNoteResultWarnings([]);
-        } catch (caught) {setOneNoteError(formatOneNoteImportError(caught));}
-        finally {setImportPending(null);}
-    };
-    const previewOneNoteImport = async () => {
-        if (saving || oneNotePendingRef.current) return;
-        if (!oneNoteSourcePaths.length) {
-            setOneNoteError('Bitte mindestens eine .onepkg-Datei auswählen.');
-            return;
-        }
-        setImportPending('preview');
-        setOneNoteImportStatus(null);
-        setOneNoteError('');
-        setOneNoteMessage('');
-        try {
-            const response = await apiRequest<OneNoteImportPreview>(backendUrl, '/imports/onenote/preview', {
-                method: 'POST',
-                body: JSON.stringify({ sourcePaths: oneNoteSourcePaths }),
-            });
-            setOneNotePreview(response);
-            if (response.pages === 0 && oneNoteSourcePaths.some((path) => path.toLowerCase().endsWith('.onepkg'))) {
-                setOneNoteMessage('.onepkg erkannt. Die Seiten werden erst beim Import über OneNote Desktop ermittelt.');
-            }
-            else {
-                setOneNoteMessage(`${response.pages} Seiten für den Import gefunden.`);
-            }
-        }
-        catch (caught) {
-            setOneNoteError(formatOneNoteImportError(caught));
-        }
-        finally {
-            setImportPending(null);
-        }
-    };
-    const startOneNoteImport = async () => {
-        if (saving || oneNotePendingRef.current) return;
-        if (!oneNoteSourcePaths.length) {
-            setOneNoteError('Bitte mindestens eine .onepkg-Datei auswählen.');
-            return;
-        }
-        const hasOnePkgSource = oneNoteSourcePaths.some((path) => path.toLowerCase().endsWith('.onepkg'));
-        if (hasOnePkgSource) {
-            const confirmed = window.confirm('Der Import von .onepkg-Dateien benötigt OneNote Desktop. OneNote kann während des Imports sichtbar geöffnet werden. Import fortsetzen?');
-            if (!confirmed) {
-                return;
-            }
-        }
-        setImportPending('import');
-        setOneNoteImportStatus({
-            active: true,
-            done: false,
-            error: null,
-            phase: 'Import wird vorbereitet ...',
-            processed: 0,
-            total: 0,
-            currentPath: null,
-            result: null,
-        });
-        setOneNoteError('');
-        setOneNoteResultWarnings([]);
-        setOneNoteMessage('Import läuft ...');
-        try {
-            const response = await apiRequest<OneNoteImportResponse>(backendUrl, '/imports/onenote/start', {
-                method: 'POST',
-                body: JSON.stringify({ sourcePaths: oneNoteSourcePaths, targetFolder: oneNoteTargetFolder }),
-            });
-            onOneNoteImportComplete(response);
-            setOneNotePreview(null);
-            const summary = [`${response.import?.importedPages ?? 0} Seiten`, `${response.import?.mediaFiles ?? 0} Medien`];
-            if (response.import?.skippedDuplicates) summary.push(`${response.import.skippedDuplicates} bereits vorhanden`);
-            if (response.import?.skippedPages) summary.push(`${response.import.skippedPages} nicht lesbar`);
-            setOneNoteMessage(`Import abgeschlossen: ${summary.join(', ')}.`);
-            setOneNoteResultWarnings(response.import?.warnings ?? []);
-            setOneNoteImportStatus((prev) => ({
-                active: false,
-                done: true,
-                error: null,
-                errorCode: undefined,
-                errorDetails: undefined,
-                phase: 'Import abgeschlossen.',
-                processed: response.import?.importedPages ?? prev?.processed ?? 0,
-                total: Math.max(response.import?.importedPages ?? prev?.total ?? 1, 1),
-                currentPath: null,
-                result: response,
-            }));
-        }
-        catch (caught) {
-            setOneNoteError(formatOneNoteImportError(caught));
-            setOneNoteImportStatus((prev) => prev
-                ? {
-                    ...prev,
-                    active: false,
-                    done: true,
-                    error: formatOneNoteImportError(caught),
-                    errorCode: 'onenote-import-unexpected',
-                    errorDetails: { error: formatOneNoteImportError(caught) },
-                    phase: 'Import fehlgeschlagen.',
-                }
-                : null);
-        }
-        finally {
-            setImportPending(null);
-        }
-    };
-    const oneNoteHasPackageSource = oneNoteSourcePaths.some((path) => path.toLowerCase().endsWith('.onepkg'));
-    const oneNoteProgressPercent = oneNoteImportStatus && oneNoteImportStatus.total > 0
-        ? Math.max(0, Math.min(100, Math.round((oneNoteImportStatus.processed / oneNoteImportStatus.total) * 100)))
-        : 0;
     const activeSection = useMemo(() => SETTINGS_SECTIONS.find((section) => section.id === activeSectionId) ?? SETTINGS_SECTIONS[0], [activeSectionId]);
     return createPortal(<div className={`modal-overlay settings-overlay${suspended ? ' is-suspended' : ''}`} role="presentation" inert={suspended || undefined} aria-hidden={suspended || undefined} onMouseDown={(event) => {
             if (event.target === event.currentTarget) {
@@ -413,90 +192,9 @@ export function SettingsEditorPanel({ theme, backendUrl, vaultLoaded, sidebarOpe
 
 
 
-            {activeSectionId === 'imports' ? (<section className="settings-block">
-                <div className="import-tool-panel">
-          <div className="import-tool-header">
-            <div>
-              <strong>OneNote importieren</strong>
-              <p className="muted-copy">Eine oder mehrere .onepkg-Dateien wählen und über OneNote Desktop importieren.</p>
-            </div>
-            <button onClick={() => void chooseOneNoteSources()} disabled={!vaultLoaded || oneNotePending}>
-              Dateien wählen
-            </button>
-          </div>
-
-          <label htmlFor="settings-onenote-target">Zielordner in der NoteBase</label>
-          <input id="settings-onenote-target" value={oneNoteTargetFolder} onChange={(event) => setOneNoteTargetFolder(event.target.value)} placeholder="Leer lassen für oberste Ebene" disabled={!vaultLoaded || oneNotePending}/>
-
-          {oneNoteSourcePaths.length ? (<div className="import-source-list">
-              {oneNoteSourcePaths.map((path) => (<div key={path} className="import-source-row">
-                  <span data-tooltip={path}>{path}</span>
-                  <button onClick={() => {
-                        setOneNoteSourcePaths((prev) => prev.filter((item) => item !== path));
-                        setOneNotePreview(null);
-                    }} disabled={oneNotePending}>
-                    Entfernen
-                  </button>
-                </div>))}
-            </div>) : null}
-
-          {oneNoteHasPackageSource ? (<p className="import-info-note">
-              .onepkg-Import benötigt OneNote Desktop. NickNotes lässt OneNote die Paketdatei temporär öffnen
-              und übernimmt danach die Seiten in deine NoteBase.
-            </p>) : null}
-
-          <div className="import-actions">
-            <button onClick={() => void previewOneNoteImport()} disabled={!vaultLoaded || oneNotePending || oneNoteSourcePaths.length === 0}>
-              Vorschau
-            </button>
-            <button className="primary" onClick={() => void startOneNoteImport()} disabled={!vaultLoaded || oneNotePending || oneNoteSourcePaths.length === 0}>
-              {oneNoteOperation === 'import' ? 'Wird importiert …' : 'Import starten'}
-            </button>
-          </div>
-
-          {oneNotePreview ? (<div className="import-preview-box">
-              <div className="import-preview-stats">
-                <span>{oneNotePreview.notebooks} Notizbücher</span>
-                <span>Seiten werden beim Import ermittelt</span>
-              </div>
-              {oneNotePreview.warnings.length ? (<ul className="import-warning-list">
-                  {oneNotePreview.warnings.slice(0, 6).map((warning) => (<li key={warning}>{warning}</li>))}
-                </ul>) : null}
-              {oneNotePreview.pagesPreview.length ? (<div className="import-page-preview">
-                  {oneNotePreview.pagesPreview.slice(0, 8).map((page) => (<div key={page.sourcePath}>
-                      <strong>{page.title}</strong>
-                      <span>
-                        {page.notebook}
-                        {page.section ? ` / ${page.section}` : ''}
-                      </span>
-                    </div>))}
-                </div>) : null}
-            </div>) : null}
-
-          {oneNoteImportStatus ? (<div className="launch-progress">
-              <div className="launch-progress-header">
-                <span>{oneNoteImportStatus.phase || 'Import läuft ...'}</span>
-                <strong>{oneNoteImportStatus.total > 0 ? `${oneNoteProgressPercent}%` : '...'}</strong>
-              </div>
-              <div className={`launch-progress-track ${oneNoteImportStatus.total > 0 ? '' : 'indeterminate'}`}>
-                <span style={{ width: oneNoteImportStatus.total > 0 ? `${oneNoteProgressPercent}%` : '42%' }}/>
-              </div>
-              <p className="launch-progress-meta">
-                {oneNoteImportStatus.total > 0
-                    ? `${oneNoteImportStatus.processed} von ${oneNoteImportStatus.total} Seiten`
-                    : 'OneNote bereitet die Seiten vor ...'}
-              </p>
-              {oneNoteImportStatus.currentPath ? (<p className="launch-progress-path">{oneNoteImportStatus.currentPath}</p>) : null}
-            </div>) : null}
-
-          {oneNoteMessage ? <p className="launch-message">{oneNoteMessage}</p> : null}
-          {oneNoteResultWarnings.length ? (<ul className="import-warning-list">
-              {oneNoteResultWarnings.slice(0, 8).map((warning, index) => (<li key={`${index}-${warning}`}>{warning}</li>))}
-              {oneNoteResultWarnings.length > 8 ? (<li>Weitere {oneNoteResultWarnings.length - 8} Hinweise stehen im Importbericht (.system/imports/onenote).</li>) : null}
-            </ul>) : null}
-          {oneNoteError ? <p className="launch-error">{oneNoteError}</p> : null}
-                </div>
-              </section>) : null}
+            <ImportPanel hidden={activeSectionId !== 'imports'} backendUrl={backendUrl} vaultLoaded={vaultLoaded}
+              operation={importOperation} onOperationChange={changeImportOperation} isBlocked={() => saving || importOperationRef.current !== null}
+              onImportComplete={onImportComplete} onShowImported={onShowImported}/>
 
             {activeSectionId === 'layout' ? (<section className="settings-block">
                 <label className="settings-toggle-row" htmlFor="settings-sidebar-open">
@@ -598,7 +296,7 @@ export function SettingsEditorPanel({ theme, backendUrl, vaultLoaded, sidebarOpe
           <footer className="settings-modal-actions">
             <div className="settings-save-feedback">
               {saveError ? <p role="alert">{saveError}</p> : null}
-              <span role="status">{saving ? 'Einstellungen werden gespeichert …' : oneNoteOperation === 'picker' ? 'Dateiauswahl ist geöffnet …' : oneNoteOperation === 'preview' ? 'Importvorschau wird geladen …' : oneNoteOperation === 'import' ? 'Import läuft. Bitte warten …' : settingsDirty
+              <span role="status">{saving ? 'Einstellungen werden gespeichert …' : importOperation === 'picker' ? 'Dateiauswahl ist geöffnet …' : importOperation === 'preview' ? 'Importvorschau wird geladen …' : importOperation === 'import' ? 'Import läuft. Bitte warten …' : settingsDirty
                 ? 'Nicht gespeicherte Änderungen' : 'Alle Einstellungen gespeichert'}</span>
             </div>
             <div>

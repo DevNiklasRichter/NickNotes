@@ -1,7 +1,7 @@
 // Generated from Pydantic response models. Do not edit.
 import type { components } from './openapi.generated'
 export const API_CONTRACT_VERSION = '2.0.0' as const
-export const CONTRACT_SYNC_TYPES = ["VaultCounts","HealthResponse","BackendStateResponse","BackendChangeEvent","VaultOpenResponse","ReindexResponse","NoteBaseOpenStartResponse","OperationStatusResponse","VaultDeleteResponse","SearchRow","SearchResponse","FocusMitResponse","SuggestionResponse","CapturePreviewResponse","ParsedTaskResponse","SaveCaptureResponse","FocusMitSaveResponse","QuickCaptureFocusTodoResponse","DailyOpenResponse","TaskRow","TaskListResponse","TodoRow","TodoListResponse","TodoToggleResponse","TodoPromoteResponse","TaskDoneResponse","TaskFollowUpResponse","FocusDashboardAggregateResponse","GraphIndexResponse","GraphIndexStatusResponse","GraphIndexRebuildResponse","GraphStateResponse","NoteContentResponse","NoteSaveResponse","NoteMediaResponse","ReviewDashboardResponse","UiSettingsResponse","TagGroupsResponse","NoteGroupsResponse","TagOverviewResponse","TagMatchCandidate","TagMatchCandidatesResponse","GroupMutationResponse","NoteGroupAddResponse","NoteGroupRenameResponse","NoteGroupDeleteResponse","NoteGroupMoveResponse","NoteFavoritesResponse","NoteMutationResponse","OneNoteImportPreviewResponse","OneNoteImportResponse","OneNoteImportStatusResponse","NoteAddResponse","ErrorPayload","ErrorResponse"] as const
+export const CONTRACT_SYNC_TYPES = ["VaultCounts","HealthResponse","BackendStateResponse","BackendChangeEvent","VaultOpenResponse","ReindexResponse","NoteBaseOpenStartResponse","OperationStatusResponse","VaultDeleteResponse","SearchRow","SearchResponse","FocusMitResponse","SuggestionResponse","CapturePreviewResponse","ParsedTaskResponse","SaveCaptureResponse","FocusMitSaveResponse","QuickCaptureFocusTodoResponse","DailyOpenResponse","TaskRow","TaskListResponse","TodoRow","TodoListResponse","TodoToggleResponse","TodoPromoteResponse","TaskDoneResponse","TaskFollowUpResponse","FocusDashboardAggregateResponse","GraphIndexResponse","GraphIndexStatusResponse","GraphIndexRebuildResponse","GraphStateResponse","NoteContentResponse","NoteSaveResponse","NoteMediaResponse","ReviewDashboardResponse","UiSettingsResponse","TagGroupsResponse","NoteGroupsResponse","TagOverviewResponse","TagMatchCandidate","TagMatchCandidatesResponse","GroupMutationResponse","NoteGroupAddResponse","NoteGroupRenameResponse","NoteGroupDeleteResponse","NoteGroupMoveResponse","NoteFavoritesResponse","NoteMutationResponse","ImportPreviewResponse","ImportResponse","ImportStatusResponse","NoteAddResponse","ErrorPayload","ErrorResponse"] as const
 export type VaultCounts = components['schemas']['VaultCounts']
 export type HealthResponse = components['schemas']['HealthResponse']
 export type BackendStateResponse = components['schemas']['BackendStateResponse']
@@ -51,9 +51,9 @@ export type NoteGroupDeleteResponse = components['schemas']['NoteGroupDeleteResp
 export type NoteGroupMoveResponse = components['schemas']['NoteGroupMoveResponse']
 export type NoteFavoritesResponse = components['schemas']['NoteFavoritesResponse']
 export type NoteMutationResponse = components['schemas']['NoteMutationResponse']
-export type OneNoteImportPreviewResponse = components['schemas']['OneNoteImportPreviewResponse']
-export type OneNoteImportResponse = components['schemas']['OneNoteImportResponse']
-export type OneNoteImportStatusResponse = components['schemas']['OneNoteImportStatusResponse']
+export type ImportPreviewResponse = components['schemas']['ImportPreviewResponse']
+export type ImportResponse = components['schemas']['ImportResponse']
+export type ImportStatusResponse = components['schemas']['ImportStatusResponse']
 export type NoteAddResponse = components['schemas']['NoteAddResponse']
 export type ErrorPayload = components['schemas']['ErrorPayload']
 export type ErrorResponse = components['schemas']['ErrorResponse']

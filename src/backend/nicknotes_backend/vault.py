@@ -105,6 +105,29 @@ MEDIA_IMAGE_CONTENT_TYPES = {
     "image/avif": ".avif",
 }
 MEDIA_IMAGE_EXTENSIONS = set(MEDIA_IMAGE_CONTENT_TYPES.values())
+# Frontmatter fields with a meaning of their own; the importers must not pass foreign values through them.
+NOTE_FRONTMATTER_KEYS = frozenset({
+    "id",
+    "node_id",
+    "title",
+    "type",
+    "status",
+    "priority",
+    "due_date",
+    "created_at",
+    "updated_at",
+    "completed_at",
+    "tags",
+    "tags_auto",
+    "related",
+    "related_auto",
+    "estimate_minutes",
+    "blocked_by_ids",
+    "waiting_for",
+    "follow_up_date",
+    "blocked_reason",
+    "next_action_hint",
+})
 ISO_DAY_PATTERN = re.compile(r"^\d{4}-\d{2}-\d{2}$")
 
 def _normalize_tag_color(value: str) -> str:
@@ -1579,31 +1602,9 @@ class VaultManager:
         else:
             completed_at = ""
 
-        known_keys = {
-            "id",
-            "node_id",
-            "title",
-            "type",
-            "status",
-            "priority",
-            "due_date",
-            "created_at",
-            "updated_at",
-            "completed_at",
-            "tags",
-            "tags_auto",
-            "related",
-            "related_auto",
-            "estimate_minutes",
-            "blocked_by_ids",
-            "waiting_for",
-            "follow_up_date",
-            "blocked_reason",
-            "next_action_hint",
-        }
         extra: dict[str, Any] = {}
         for key, value in frontmatter.items():
-            if key in known_keys:
+            if key in NOTE_FRONTMATTER_KEYS:
                 continue
             extra[key] = value
 
@@ -2235,6 +2236,37 @@ class VaultManager:
 
     def sync_tag_groups_with_index(self, indexer: VaultIndexer) -> list[dict[str, Any]]:
         groups = self.read_tag_groups()
+        self.rebuild_all_tag_pages(groups, indexer)
+        return groups
+
+    def register_tags(self, entries: list[tuple[str, str, str, str]], indexer: VaultIndexer) -> list[dict[str, Any]]:
+        """Adds many (group id, group name, tag id, tag name) at once and rebuilds the tag pages once.
+
+        Existing names and colours stay as they are.
+        """
+        groups = self.read_tag_groups()
+        changed = False
+        for group_id, group_name, tag_id, tag_name in entries:
+            clean_group_id = _normalize_tag_id(group_id)
+            clean_tag_id = _normalize_tag_id(tag_id)
+            if not clean_group_id or not clean_tag_id:
+                continue
+            group = self._resolve_group_entry(groups, clean_group_id)
+            if group is None:
+                group = {
+                    "id": clean_group_id,
+                    "displayName": _normalize_label(group_name) or clean_group_id,
+                    "color": TAG_GROUP_DEFAULT_COLOR,
+                    "tags": [],
+                }
+                groups.append(group)
+                changed = True
+            if self._resolve_tag_entry(group, clean_tag_id) is None:
+                group.setdefault("tags", []).append({"id": clean_tag_id, "displayName": _normalize_label(tag_name) or clean_tag_id})
+                changed = True
+        if changed:
+            groups = self._normalize_tag_groups(groups)
+            self._write_tag_groups(groups)
         self.rebuild_all_tag_pages(groups, indexer)
         return groups
 

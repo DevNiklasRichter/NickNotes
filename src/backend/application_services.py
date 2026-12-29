@@ -9,7 +9,7 @@ import json
 import re
 import threading
 from .session import RuntimeState, SessionRegistry, bound_runtime, coordinated
-from .commands import (CapturePreviewRequest, CaptureSaveRequest, FavoriteFolderRequest, FocusMitUpdateRequest, FocusQuickCaptureRequest, FocusSessionLogRequest, FocusThoughtRequest, NoteBaseDeleteRequest, NoteBaseRenameRequest, NoteCreateRequest, NoteFileDeleteRequest, NoteFileMoveBatchRequest, NoteFileMoveRequest, NoteFileRenameRequest, NoteGroupCreateRequest, NoteGroupDeleteRequest, NoteGroupMoveRequest, NoteGroupRenameRequest, NoteMediaAddRequest, NoteSaveRequest, OneNoteImportPreviewRequest, OneNoteImportRequest, TagCreateRequest, TagDeleteRequest, TagGroupDeleteRequest, TagGroupRenameRequest, TagGroupRequest, TagMatchApplyRequest, TagRenameRequest, TaskFollowUpRequest, TemplateDeleteRequest, TemplateSaveRequest, TodoToggleRequest, UiSettingsUpdateRequest, VaultCreateRequest, VaultOpenRequest)
+from .commands import (CapturePreviewRequest, CaptureSaveRequest, FavoriteFolderRequest, FocusMitUpdateRequest, FocusQuickCaptureRequest, FocusSessionLogRequest, FocusThoughtRequest, NoteBaseDeleteRequest, NoteBaseRenameRequest, NoteCreateRequest, NoteFileDeleteRequest, NoteFileMoveBatchRequest, NoteFileMoveRequest, NoteFileRenameRequest, NoteGroupCreateRequest, NoteGroupDeleteRequest, NoteGroupMoveRequest, NoteGroupRenameRequest, NoteMediaAddRequest, NoteSaveRequest, ImportRequest, TagCreateRequest, TagDeleteRequest, TagGroupDeleteRequest, TagGroupRenameRequest, TagGroupRequest, TagMatchApplyRequest, TagRenameRequest, TaskFollowUpRequest, TemplateDeleteRequest, TemplateSaveRequest, TodoToggleRequest, UiSettingsUpdateRequest, VaultCreateRequest, VaultOpenRequest)
 from datetime import date, datetime
 from pathlib import Path
 from types import SimpleNamespace
@@ -32,10 +32,10 @@ from .use_cases import (
     GetFocusDashboardUseCase,
     MoveNoteUseCase,
     OpenVaultUseCase,
-    PreviewOneNoteImportUseCase,
+    PreviewImportUseCase,
     RenameNoteUseCase,
     SaveNoteContentUseCase,
-    StartOneNoteImportUseCase,
+    StartImportUseCase,
 )
 from .errors import (
     ConflictDomainError,
@@ -658,14 +658,14 @@ class BackendApiService:
             ) from exc
 
     @coordinated
-    def preview_onenote_import(self, req: OneNoteImportPreviewRequest) -> dict[str, Any]:
-        return PreviewOneNoteImportUseCase().execute(self, req)
+    def preview_import(self, req: ImportRequest) -> dict[str, Any]:
+        return PreviewImportUseCase().execute(self, req)
 
     @coordinated(mutation=True)
-    def start_onenote_import(self, req: OneNoteImportRequest) -> dict[str, Any]:
-        return StartOneNoteImportUseCase().execute(self, req)
+    def start_import(self, req: ImportRequest) -> dict[str, Any]:
+        return StartImportUseCase().execute(self, req)
 
-    def get_onenote_import_status(self) -> dict[str, Any]:
+    def get_import_status(self) -> dict[str, Any]:
         return self.state.imports.snapshot()
 
     @coordinated(mutation=True, lifecycle=True)

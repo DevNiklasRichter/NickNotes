@@ -356,6 +356,12 @@
 .settings-modal-actions .settings-save-feedback {display: grid; justify-content: start; min-width: 0;}
 .settings-save-feedback p {margin: 0; padding: var(--space-2); background: var(--error-bg); color: var(--error-text); border: 1px solid var(--error-border); border-radius: var(--radius-control); overflow-wrap: anywhere;}
 
+.import-source-options {display: grid; grid-template-columns: repeat(auto-fill, minmax(14rem, 1fr)); gap: var(--space-2);}
+.import-source-options button {display: grid; justify-items: start; gap: 0.15rem; text-align: left; white-space: normal;}
+.import-source-options button[aria-pressed='true'] {border-color: var(--accent); background: var(--accent-soft);}
+.import-source-options small {color: var(--muted); font-size: var(--font-caption);}
+.import-steps {margin: 0; padding-left: 1.1rem; color: var(--muted); font-size: var(--font-label);}
+
 .settings-section-body .import-tool-panel {
   padding: 0.75rem 0;
 }

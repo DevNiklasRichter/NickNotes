@@ -1,6 +1,6 @@
 from __future__ import annotations
-from typing import Any
-from pydantic import BaseModel, Field
+from typing import Any, Literal
+from pydantic import BaseModel, ConfigDict, Field
 from .config import TAG_GROUP_DEFAULT_COLOR
 
 class VaultOpenRequest(BaseModel):
@@ -177,13 +177,17 @@ class UiSettingsUpdateRequest(BaseModel):
     explorer: dict[str, Any] | None = None
 
 
-class OneNoteImportPreviewRequest(BaseModel):
-    source_paths: list[str] = Field(default_factory=list, alias="sourcePaths")
+class OneNoteImportOptions(BaseModel):
+    """OneNote has no options yet."""
+    model_config = ConfigDict(extra="forbid")
 
 
-class OneNoteImportRequest(BaseModel):
+class ImportRequest(BaseModel):
+    """One import source kind; `options` is validated per kind."""
+    kind: Literal["onenote"]
     source_paths: list[str] = Field(default_factory=list, alias="sourcePaths")
     target_folder: str = Field(default="", alias="targetFolder")
+    options: OneNoteImportOptions = Field(default_factory=OneNoteImportOptions)
 
 
 class TodoToggleRequest(BaseModel):
