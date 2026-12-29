@@ -4,6 +4,9 @@ def transform_prose(body, transform):
     fence = None
     output = []
     for line in body.splitlines(keepends=True):
+        if '`' not in line and '~~~' not in line:
+            output.append(line if fence is not None else transform(line))
+            continue
         match = re.match(r'^\s*(`{3,}|~{3,})', line)
         if match:
             token = match.group(1)
@@ -21,9 +24,38 @@ def transform_prose(body, transform):
 
 def prose_text(body):
     """Visible prose shared by derived tags and links; code examples have no semantics."""
+    if '`' not in body and '~~~' not in body:
+        return body
     visible=[]
     transform_prose(body,lambda text:visible.append(text) or text)
     return ''.join(visible)
+
+
+def link_mention_filter(targets):
+    """Cheap test whether a source text may link to one of the lower-case target paths.
+
+    It never misses a link, but may let a text through that has none. Every link names the last path
+    segment; its words survive YAML quoting and line folding. Escapes in URLs and YAML can hide
+    them, so such texts always pass.
+    """
+    def fold(text):
+        return text.lower().replace('ς', 'σ')  # A final sigma depends on what follows the word.
+
+    names = [re.findall(r'\w+', fold(target.rsplit('/', 1)[-1])) for target in targets]
+    if not all(names):
+        return lambda text: True
+    # Many targets (a moved folder) share one lookup by their most telling word.
+    telling = {max(words, key=lambda word: (len(word), any(map(str.isdigit, word)))) for words in names} if len(names) > 8 else None
+    escapes = re.compile(r'%[0-9A-Fa-f]{2}|\\[xuU]')
+
+    def may_link(text):
+        lowered = fold(text)
+        if telling is not None:
+            found = not telling.isdisjoint(re.findall(r'\w+', lowered))
+        else:
+            found = any(all(word in lowered for word in words) for words in names)
+        return found or escapes.search(text) is not None
+    return may_link
 
 
 def split_markdown_destination(value):

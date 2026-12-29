@@ -3,6 +3,7 @@ from __future__ import annotations
 import gc
 import json
 import mimetypes
+import os
 import re
 import shutil
 import time
@@ -10,12 +11,15 @@ import uuid
 from datetime import date, datetime, time as clock_time, timedelta
 from pathlib import Path
 from typing import Any
+from collections.abc import Callable
+from concurrent.futures import ThreadPoolExecutor
 
 from .indexer import VaultIndexer
 from .local_data import RETIRED_SYSTEM_FILES, notebase_data_path
 from .file_io import atomic_write_text, atomic_write_bytes
 from .migrations import migrate_configuration, validate_configuration
 from .source_journal import active_journal
+from .markdown_syntax import link_mention_filter, prose_text, rewrite_markdown_links, transform_prose
 from .markdown_io import dump_markdown, parse_markdown, parse_markdown_text
 from .models import ParsedTask, TagSuggestion
 from .parser import make_note_id, make_task_id
@@ -44,6 +48,10 @@ from ..config import (
 
 WINDOWS_FILE_OPERATION_RETRIES = 8
 WINDOWS_FILE_OPERATION_RETRY_DELAY_SECONDS = 0.035
+
+
+def _without_timestamps(text: str) -> list[str]:
+    return [line for line in text.splitlines() if not line.startswith(("created_at:", "updated_at:"))]
 
 
 def _normalize_label(value: str) -> str:
@@ -362,7 +370,6 @@ def _strip_matching_title_heading(body: str, title: str) -> str:
 
 def _extract_auto_tags(body: str) -> list[str]:
     found: set[str] = set()
-    from .markdown_syntax import prose_text
 
     for match in INLINE_TAG_PATTERN.finditer(prose_text(body)):
         key = _normalize_tag_key(f"{match.group(1)}:{match.group(2)}")
@@ -374,7 +381,6 @@ def _extract_auto_tags(body: str) -> list[str]:
 
 def _extract_related_links(body: str) -> list[str]:
     related: set[str] = set()
-    from .markdown_syntax import prose_text
     for match in WIKILINK_PATTERN.finditer(prose_text(body)):
         raw = match.group(1).strip()
         if not raw:
@@ -1290,31 +1296,16 @@ class VaultManager:
             return {"updated": 0, "paths": []}
 
         mapping_by_key = {old_target.lower(): new_target for old_target, new_target in clean_mappings}
-        touched: list[Path] = []
-        for markdown_path in self._iter_markdown_files_for_tag_updates():
-            try:
-                original = markdown_path.read_text(encoding="utf-8")
-                meta, body = parse_markdown_text(original)
-            except OSError:
-                continue
+        mappings_by_path = dict(clean_mappings)
 
-            from .markdown_syntax import transform_prose, rewrite_markdown_links
+        def rewrite(meta: dict[str, Any], body: str, relative_path: str) -> tuple[dict[str, Any], bool, str]:
             updated_body = transform_prose(body, lambda text: self._rewrite_wikilink_targets(text, mapping_by_key))
-            updated_body = rewrite_markdown_links(updated_body, markdown_path.relative_to(self.vault_path).as_posix(), dict(clean_mappings))
-            updated_meta, meta_changed = self._rewrite_related_frontmatter(meta, mapping_by_key)
-            if updated_body == body and not meta_changed:
-                continue
+            updated_body = rewrite_markdown_links(updated_body, relative_path, mappings_by_path)
+            return *self._rewrite_related_frontmatter(meta, mapping_by_key), updated_body
 
-            updated = dump_markdown(updated_meta, updated_body)
-            try:
-                atomic_write_text(markdown_path, updated, encoding='utf-8')
-            except OSError:
-                raise
-            touched.append(markdown_path)
-            if indexer is not None:
-                indexer.reindex_markdown_file(self.vault_path, markdown_path)
-
-        return {"updated": len(touched), "paths": [str(path) for path in touched]}
+        # A moved note is always read: its own relative links start from a new folder now.
+        moved = {new_target.lower() for _old_target, new_target in clean_mappings}
+        return self._rewrite_notes_linking_to(list(mapping_by_key), rewrite, indexer, always=moved)
 
     def rewrite_note_links_for_deleted_paths(
         self,
@@ -1326,26 +1317,52 @@ class VaultManager:
             return {"updated": 0, "paths": []}
 
         deleted_by_key = {target.lower(): target for target in clean_targets}
+
+        def rewrite(meta: dict[str, Any], body: str, relative_path: str) -> tuple[dict[str, Any], bool, str]:
+            updated_body = transform_prose(body, lambda text: self._rewrite_deleted_wikilinks(text, deleted_by_key))
+            updated_body = rewrite_markdown_links(updated_body, relative_path, {}, deleted_by_key)
+            return *self._rewrite_deleted_related_frontmatter(meta, deleted_by_key), updated_body
+
+        return self._rewrite_notes_linking_to(list(deleted_by_key), rewrite, indexer)
+
+    def _rewrite_notes_linking_to(
+        self,
+        targets: list[str],
+        rewrite: Callable[[dict[str, Any], str, str], tuple[dict[str, Any], bool, str]],
+        indexer: VaultIndexer | None,
+        always: set[str] = frozenset(),
+    ) -> dict[str, Any]:
+        """Apply ``rewrite`` to every note that may link to one of the lower-case target paths."""
+        may_link = link_mention_filter(targets)
         touched: list[Path] = []
-        for markdown_path in self._iter_markdown_files_for_tag_updates():
+
+        prefix = len(str(self.vault_path.resolve())) + 1
+        sources = [(path, str(path)[prefix:].replace(os.sep, "/")) for path in self._iter_markdown_files_for_tag_updates()]
+
+        def candidates(batch: list[tuple[Path, str]]) -> list[tuple[Path, str]]:
+            found = []
+            for path, relative_path in batch:
+                try:
+                    with open(path, "rb", buffering=0) as stream:
+                        text = stream.read().decode("utf-8", "replace")
+                except OSError:
+                    continue
+                if may_link(text) or relative_path[:-3].lower() in always:
+                    found.append((path, relative_path))
+            return found
+
+        with ThreadPoolExecutor(max_workers=8, thread_name_prefix="link-search") as pool:
+            batches = list(pool.map(candidates, (sources[start : start + 64] for start in range(0, len(sources), 64))))
+        for markdown_path, relative_path in (item for batch in batches for item in batch):
             try:
                 original = markdown_path.read_text(encoding="utf-8")
-                meta, body = parse_markdown_text(original)
             except OSError:
                 continue
-
-            from .markdown_syntax import transform_prose, rewrite_markdown_links
-            updated_body = transform_prose(body, lambda text: self._rewrite_deleted_wikilinks(text, deleted_by_key))
-            updated_body = rewrite_markdown_links(updated_body, markdown_path.relative_to(self.vault_path).as_posix(), {}, deleted_by_key)
-            updated_meta, meta_changed = self._rewrite_deleted_related_frontmatter(meta, deleted_by_key)
+            meta, body = parse_markdown_text(original)
+            updated_meta, meta_changed, updated_body = rewrite(meta, body, relative_path)
             if updated_body == body and not meta_changed:
                 continue
-
-            updated = dump_markdown(updated_meta, updated_body)
-            try:
-                atomic_write_text(markdown_path, updated, encoding='utf-8')
-            except OSError:
-                raise
+            atomic_write_text(markdown_path, dump_markdown(updated_meta, updated_body), encoding='utf-8')
             touched.append(markdown_path)
             if indexer is not None:
                 indexer.reindex_markdown_file(self.vault_path, markdown_path)
@@ -2909,18 +2926,9 @@ class VaultManager:
         return self.daily_root_path / _daily_month_folder(day_iso) / f"{day_iso}.md"
 
     def rebuild_all_tag_pages(self, groups: list[dict[str, Any]], indexer: VaultIndexer) -> None:
+        """Bring the tag pages in line with the groups; unchanged pages are not written again."""
         self.tag_root_path.mkdir(parents=True, exist_ok=True)
-        for child in self.tag_root_path.iterdir():
-            try:
-                if child.is_dir():
-                    _rmtree_with_retry(child)
-                else:
-                    _unlink_path_with_retry(child, missing_ok=True)
-            except PermissionError:
-                # In some restricted environments, delete operations are blocked.
-                # We keep existing files and overwrite known targets below.
-                continue
-
+        pages: set[Path] = set()
         normalized_groups = self._normalize_tag_groups(groups)
         for group in normalized_groups:
             group_id = str(group.get("id", "")).strip()
@@ -2932,7 +2940,23 @@ class VaultManager:
             for tag in group.get("tags", []):
                 tag_id = str(tag.get("id", "")).strip()
                 tag_display_name = str(tag.get("displayName", "")).strip() or tag_id
-                self.rebuild_tag_page(group_id, group_display_name, tag_id, tag_display_name, indexer)
+                pages.add(self.rebuild_tag_page(group_id, group_display_name, tag_id, tag_display_name, indexer))
+        keep = {os.path.normcase(path) for page in pages for path in (page, page.parent, page.parent.parent)}
+        self._remove_stale_tag_pages(self.tag_root_path, keep)
+
+    def _remove_stale_tag_pages(self, folder: Path, keep: set[str]) -> None:
+        """Delete everything below a generated folder that is neither a current page nor its folder."""
+        for child in list(folder.iterdir()):
+            try:
+                if os.path.normcase(child) not in keep:
+                    if child.is_dir():
+                        _rmtree_with_retry(child)
+                    else:
+                        _unlink_path_with_retry(child, missing_ok=True)
+                elif child.is_dir():
+                    self._remove_stale_tag_pages(child, keep)
+            except PermissionError:
+                continue  # Some restricted environments block deletions; a leftover page does no harm.
 
     def rebuild_tag_page(
         self,
@@ -3001,7 +3025,13 @@ class VaultManager:
                 body_lines.append(f"- [ ] ({priority}) {task['title']}{due} [{task['id']}]({task['path']})")
 
         body = "\n".join(body_lines) + "\n"
-        atomic_write_text(tag_path, dump_markdown(frontmatter, body), encoding='utf-8')
+        text = dump_markdown(frontmatter, body)
+        try:
+            unchanged = _without_timestamps(tag_path.read_text(encoding="utf-8")) == _without_timestamps(text)
+        except (OSError, ValueError):
+            unchanged = False
+        if not unchanged:
+            atomic_write_text(tag_path, text, encoding='utf-8')
         return tag_path
 
     def resolve_tag_overview_note(self, group_id: str, tag_id: str, indexer: VaultIndexer) -> dict[str, Any]:
@@ -3074,7 +3104,6 @@ class VaultManager:
             old_group, old_tag = old_key.split(':', 1)
             old_inline = '{tag:' + old_group + '/' + old_tag + '}'
             replacement = '' if remove else '{tag:' + new_key.replace(':', '/', 1) + '}'
-            from .markdown_syntax import transform_prose
             next_body = transform_prose(body, lambda text: text.replace(old_inline, replacement))
             touched = touched or next_body != body
             body = next_body

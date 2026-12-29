@@ -9,7 +9,7 @@ from src.backend.errors import ConflictDomainError
 from src.backend.nicknotes_backend.file_io import atomic_write_text
 from src.backend.nicknotes_backend.markdown_io import dump_markdown, parse_markdown
 from src.backend.nicknotes_backend.source_journal import SourceJournal, pending_recovery
-from src.backend.nicknotes_backend.graph_index import build_graph_index, update_graph_index_for_file
+from src.backend.nicknotes_backend.graph_index import build_graph_index, update_graph_index_for_files
 from src.backend.nicknotes_backend.vault import VaultManager
 from src.backend.nicknotes_backend.markdown_syntax import rewrite_markdown_links
 
@@ -71,10 +71,10 @@ class SourceArchitectureTests(unittest.TestCase):
         source.write_text(dump_markdown({'id':'source'},'[Target](Target.md)'),encoding='utf-8')
         index = build_graph_index(self.vault.vault_path,[])
         target.write_text(dump_markdown({'id':'target'},'Target'),encoding='utf-8')
-        index = update_graph_index_for_file(vault_path=self.vault.vault_path,tag_groups=[],index=index,file_path=target)
+        index = update_graph_index_for_files(vault_path=self.vault.vault_path,tag_groups=[],index=index,changes=[(target,None)])
         self.assertTrue(any(edge.target=='file:target' and edge.type=='link' for edge in index.edges))
         target.unlink()
-        index = update_graph_index_for_file(vault_path=self.vault.vault_path,tag_groups=[],index=index,file_path=target)
+        index = update_graph_index_for_files(vault_path=self.vault.vault_path,tag_groups=[],index=index,changes=[(target,None)])
         self.assertFalse(any(edge.target=='file:target' for edge in index.edges))
     def test_relative_markdown_rewrite_preserves_code_examples(self):
         body='[Label](../Old.md#section)\n`[Example](../Old.md)`\n```md\n[Example](../Old.md)\n```'

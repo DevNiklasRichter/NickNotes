@@ -16,6 +16,7 @@ from datetime import date, datetime
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
+from collections.abc import Iterable
 
 from .config import (
     REVIEW_DASHBOARD_DEFAULT_DAYS,
@@ -24,7 +25,7 @@ from .config import (
     TAG_GROUP_DEFAULT_COLOR,
     TAG_MATCH_CONTEXT_RADIUS,
 )
-from .nicknotes_backend.graph_index import GraphIndex, build_graph_index, update_graph_index_for_file
+from .nicknotes_backend.graph_index import GraphIndex, build_graph_index, update_graph_index_for_files
 from .nicknotes_backend.graph_storage import read_graph_index, read_graph_state, write_graph_index, write_graph_state
 from .nicknotes_backend.markdown_io import dump_markdown, parse_markdown, parse_markdown_text
 from .nicknotes_backend.models import ParsedTask, TagSuggestion
@@ -432,7 +433,9 @@ class BackendApiService:
         saved_path: Path,
         previous_path: Path,
         tag_groups: list[dict[str, Any]] | None,
+        also_changed: Iterable[str | Path] = (),
     ) -> dict[str, Any]:
+        """Update the graph for a saved note and the notes the save changed along with it."""
         runtime = self.state
         with runtime.projection_lock:
             runtime.graph_status.is_updating = True
@@ -446,12 +449,12 @@ class BackendApiService:
                     if self.graph_index_needs_rebuild(stored):
                         index = build_graph_index(vault_path=vault.vault_path, tag_groups=groups)
                     else:
-                        index = update_graph_index_for_file(
+                        changes = [(saved_path, previous_path if previous_path.resolve() != saved_path.resolve() else None)]
+                        index = update_graph_index_for_files(
                             vault_path=vault.vault_path,
                             tag_groups=groups,
                             index=stored,
-                            file_path=saved_path,
-                            previous_path=previous_path if previous_path.resolve() != saved_path.resolve() else None,
+                            changes=self._with_also_changed(changes, also_changed),
                         )
                         if index is stored:
                             return self.graph_index_status(vault, index)
@@ -464,24 +467,25 @@ class BackendApiService:
             finally:
                 runtime.graph_status.is_updating = False
 
+    @staticmethod
+    def _with_also_changed(changes: list[tuple[Path, Path | None]], paths: Iterable[str | Path]) -> list[tuple[Path, Path | None]]:
+        known = {path.resolve() for path, _previous in changes}
+        return [*changes, *((path, None) for path in map(Path, paths) if path.resolve() not in known)]
+
     @coordinated
     def update_graph_after_note_move(self, *, vault: Any, previous_path: Path, moved_path: Path, rewritten: list[str]) -> dict[str, Any]:
         """Update the graph for one renamed or moved note and the notes whose links were rewritten."""
         runtime = self.state
         with runtime.projection_lock:
             stored = read_graph_index(vault.graph_index_path)
-            # Each touched file re-resolves every link once; beyond a few files a full build is cheaper.
-            if not vault.graph_index_path.exists() or self.graph_index_needs_rebuild(stored) or len(rewritten) > 8:
+            if not vault.graph_index_path.exists() or self.graph_index_needs_rebuild(stored):
                 return self.rebuild_graph_projection(vault)
             runtime.graph_status.is_updating = True
             runtime.graph_status.last_error = None
             try:
                 groups = vault.read_tag_groups()
-                index = update_graph_index_for_file(vault_path=vault.vault_path, tag_groups=groups, index=stored, file_path=moved_path, previous_path=previous_path)
-                for raw in rewritten:
-                    touched = Path(raw) if Path(raw).is_absolute() else vault.vault_path / raw
-                    if touched.resolve() != moved_path.resolve():
-                        index = update_graph_index_for_file(vault_path=vault.vault_path, tag_groups=groups, index=index, file_path=touched)
+                changes = self._with_also_changed([(moved_path, previous_path)], rewritten)
+                index = update_graph_index_for_files(vault_path=vault.vault_path, tag_groups=groups, index=stored, changes=changes)
                 if index is not stored:
                     write_graph_index(vault.graph_index_path, index)
                 return self.graph_index_status(vault, index)

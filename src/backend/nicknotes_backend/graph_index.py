@@ -3,8 +3,9 @@ from .inventory import markdown_sources
 
 import hashlib
 import re
-from dataclasses import asdict, dataclass, field
+from dataclasses import dataclass, field
 from datetime import datetime
+from functools import lru_cache
 from pathlib import Path
 from typing import Any
 
@@ -75,10 +76,10 @@ class GraphIndex:
             "version": self.version,
             "updated_at": self.updated_at,
             "source": self.source,
-            "files": {path: asdict(entry) for path, entry in sorted(self.files.items())},
-            "nodes": [_drop_none(asdict(node)) for node in self.nodes],
-            "edges": [asdict(edge) for edge in self.edges],
-            "diagnostics": [_drop_none(asdict(item)) for item in self.diagnostics],
+            "files": {path: dict(vars(entry)) for path, entry in sorted(self.files.items())},
+            "nodes": [_drop_none(vars(node)) for node in self.nodes],
+            "edges": [dict(vars(edge)) for edge in self.edges],
+            "diagnostics": [_drop_none(vars(item)) for item in self.diagnostics],
         }
 
     @classmethod
@@ -145,8 +146,6 @@ def build_graph_index(vault_path: Path, tag_groups: list[dict[str, Any]]) -> Gra
             {
                 "id": file_id,
                 "relative_path": relative_path,
-                "path": md_path,
-                "tags": tags,
                 "links": links,
             }
         )
@@ -156,33 +155,7 @@ def build_graph_index(vault_path: Path, tag_groups: list[dict[str, Any]]) -> Gra
     for record in file_records:
         file_id = str(record["id"])
         relative_path = str(record["relative_path"])
-        for tag_key in record["tags"]:
-            group, tag = tag_key.split(":", 1)
-            tag_node_id = f"tag:{group}/{tag}"
-            known_tag = known_tags.get(tag_key)
-            label = str((known_tag or {}).get("displayName") or tag).replace("_", " ").replace("-", " ").strip() or tag
-            nodes_by_id.setdefault(
-                tag_node_id,
-                GraphNode(id=tag_node_id, type="tag", label=label, group=group, tag=tag),
-            )
-            _add_edge(
-                edges_by_id,
-                source=file_id,
-                target=tag_node_id,
-                edge_type="tagUsage",
-                weight=2,
-                reason=f"Tag {tag_key}",
-            )
-            if tag_key not in known_tags:
-                diagnostics.append(
-                    GraphDiagnostic(
-                        type="unknownTag",
-                        severity="warning",
-                        message=f"Tag is used but not defined in tag groups: {tag_key}",
-                        path=relative_path,
-                        tag=tag_key,
-                    )
-                )
+        _add_tag_usage(files[relative_path], relative_path, known_tags, nodes_by_id, edges_by_id, diagnostics)
 
         for link in record["links"]:
             target = str(link["target"])
@@ -207,7 +180,6 @@ def build_graph_index(vault_path: Path, tag_groups: list[dict[str, Any]]) -> Gra
                 reason=_link_reason(link),
             )
 
-
     return GraphIndex(
         version=GRAPH_INDEX_VERSION,
         updated_at=datetime.now().isoformat(timespec="seconds"),
@@ -223,132 +195,113 @@ def build_graph_index(vault_path: Path, tag_groups: list[dict[str, Any]]) -> Gra
 
 
 @snapshot_operation
-def update_graph_index_for_file(
+def update_graph_index_for_files(
     *,
     vault_path: Path,
     tag_groups: list[dict[str, Any]],
     index: GraphIndex,
-    file_path: Path,
-    previous_path: Path | None = None,
+    changes: list[tuple[Path, Path | None]],
 ) -> GraphIndex:
+    """Read the changed files (current path, previous path if moved) and resolve all links once.
+
+    Returns the given index itself when no node, edge or diagnostic can differ.
+    """
     vault_root = vault_path.resolve()
-    resolved = file_path.resolve()
     known_tags = _known_tag_map(tag_groups)
-    previous_relative_path = _relative_markdown_path(vault_root, previous_path.resolve()) if previous_path else None
-    relative_path = _relative_markdown_path(vault_root, resolved)
+    same_tag_groups = index.source.get("tag_groups_hash") == _stable_json_hash(tag_groups)
+    entries: dict[str, tuple[GraphFileEntry | None, GraphDiagnostic | None]] = {}
+    replaced_paths: set[str] = set()
+    prefetch_markdown([path for path, _previous in changes if path.is_file()])
+    for file_path, previous_path in changes:
+        relative_path = _relative_markdown_path(vault_root, file_path.resolve())
+        previous_relative_path = _relative_markdown_path(vault_root, previous_path.resolve()) if previous_path else None
+        entry, problem = _read_file_entry(vault_root, relative_path)
+        # Most saves change prose only. With identity, title, tags and links unchanged there is nothing to update.
+        if same_tag_groups and previous_path is None and entry and _same_graph_content(index.files.get(relative_path or ""), entry):
+            continue
+        replaced_paths.update(path for path in (relative_path, previous_relative_path) if path)
+        if relative_path:
+            entries[relative_path] = (entry, problem)
+    if not replaced_paths and same_tag_groups and changes:
+        return index
 
-    old_file_entry = index.files.get(previous_relative_path or "") if previous_relative_path else None
-    current_file_entry = index.files.get(relative_path or "") if relative_path else None
-    old_file_ids = {entry.id for entry in (old_file_entry, current_file_entry) if entry and entry.id}
-
-    files = dict(index.files)
-    if previous_relative_path:
-        files.pop(previous_relative_path, None)
-    if relative_path:
-        files.pop(relative_path, None)
-
+    replaced_ids = {index.files[path].id for path in replaced_paths if path in index.files}
+    files = {path: entry for path, entry in index.files.items() if path not in replaced_paths}
     nodes_by_id = {
         node.id: node
         for node in index.nodes
-        if node.id and node.id not in old_file_ids and not (node.path and node.path in {previous_relative_path, relative_path})
+        if node.id and node.id not in replaced_ids and node.path not in replaced_paths
     }
-    edges_by_id = {
-        edge.id: edge
-        for edge in index.edges
-        if edge.type != "sharedTag" and edge.source not in old_file_ids
-    }
+    edges_by_id = {edge.id: edge for edge in index.edges if edge.type == "tagUsage" and edge.source not in replaced_ids}
     diagnostics = [
         item
         for item in index.diagnostics
-        if item.path not in {previous_relative_path, relative_path}
+        if (item.path is None or item.path not in replaced_paths)
         and item.type not in {"graphIndexReadFailed", "graphIndexUpdateFailed"}
     ]
+    for relative_path, (entry, problem) in entries.items():
+        if problem:
+            diagnostics.append(problem)
+        if entry is None:
+            continue
+        files[relative_path] = entry
+        nodes_by_id[entry.id] = GraphNode(id=entry.id, type=entry.type, label=entry.title, path=relative_path)
+        _add_tag_usage(entry, relative_path, known_tags, nodes_by_id, edges_by_id, diagnostics)
+    return _finalize_incremental_index(index, tag_groups, files, nodes_by_id, edges_by_id, diagnostics)
 
-    file_records = [
-        {
-            "id": entry.id,
-            "relative_path": stored_relative_path,
-            "tags": list(entry.tags),
-            "links": [{"raw": link, "target": link} for link in entry.links],
-        }
-        for stored_relative_path, entry in files.items()
-        if entry.id
-    ]
 
-    if not relative_path or not resolved.exists() or not resolved.is_file() or resolved.suffix.lower() != ".md":
-        return _finalize_incremental_index(index, tag_groups, files, nodes_by_id, edges_by_id, diagnostics)
-    if relative_path.split("/", 1)[0] in {".system", ".media"}:
-        return _finalize_incremental_index(index, tag_groups, files, nodes_by_id, edges_by_id, diagnostics)
-
+def _read_file_entry(vault_root: Path, relative_path: str | None) -> tuple[GraphFileEntry | None, GraphDiagnostic | None]:
+    if not relative_path or relative_path.split("/", 1)[0] in {".system", ".media"}:
+        return None, None
+    path = vault_root / relative_path
+    if not path.is_file():
+        return None, None
     try:
-        snapshot = read_markdown_snapshot(resolved)
-        meta, body = snapshot.metadata, snapshot.body
+        snapshot = read_markdown_snapshot(path)
     except (OSError, ValueError) as exc:
-        diagnostics.append(
-            GraphDiagnostic(
-                type="markdownReadFailed",
-                severity="warning",
-                message=f"Markdown file could not be read: {exc}",
-                path=relative_path,
-            )
+        return None, GraphDiagnostic(
+            type="markdownReadFailed",
+            severity="warning",
+            message=f"Markdown file could not be read: {exc}",
+            path=relative_path,
         )
-        return _finalize_incremental_index(index, tag_groups, files, nodes_by_id, edges_by_id, diagnostics)
-
-    note_type = _note_type_for_path(vault_root, resolved, meta)
+    meta, body = snapshot.metadata, snapshot.body
+    note_type = _note_type_for_path(vault_root, path, meta)
     if note_type in {"tag_index", "task_link"}:
-        return _finalize_incremental_index(index, tag_groups, files, nodes_by_id, edges_by_id, diagnostics)
-
-    title = _title_for_markdown(resolved, meta, body)
-    file_id = _file_node_id(meta, relative_path)
-    content_hash = snapshot.revision
-    tags = _extract_tags(meta, body)
-    links = _extract_links(meta, body, relative_path)
-
-    # Most saves change prose only. With identity, title, tags and links unchanged no node,
-    # edge or diagnostic can differ, so the caller keeps the projection it already has.
-    if (
-        previous_relative_path is None
-        and current_file_entry is not None
-        and (current_file_entry.id, current_file_entry.type, current_file_entry.title) == (file_id, note_type, title)
-        and list(current_file_entry.tags) == list(tags)
-        and list(current_file_entry.links) == [link["target"] for link in links]
-        and index.source.get("tag_groups_hash") == _stable_json_hash(tag_groups)
-    ):
-        return index
-
-    files[relative_path] = GraphFileEntry(
-        id=file_id,
+        return None, None
+    return GraphFileEntry(
+        id=_file_node_id(meta, relative_path),
         type=note_type,
-        title=title,
-        hash=content_hash,
+        title=_title_for_markdown(path, meta, body),
+        hash=snapshot.revision,
         mtime=datetime.fromtimestamp(snapshot.mtime_ns/1_000_000_000).isoformat(timespec="seconds"),
-        tags=tags,
-        links=[link["target"] for link in links],
-    )
-    nodes_by_id[file_id] = GraphNode(id=file_id, type=note_type, label=title, path=relative_path)
-    if file_id not in old_file_ids:
-        edges_by_id = {edge_id: edge for edge_id, edge in edges_by_id.items() if edge.target not in old_file_ids}
+        tags=_extract_tags(meta, body),
+        links=[link["target"] for link in _extract_links(meta, body, relative_path)],
+    ), None
 
-    current_record = {
-        "id": file_id,
-        "relative_path": relative_path,
-        "tags": tags,
-        "links": links,
-    }
-    link_lookup = _build_link_lookup([*file_records, current_record])
 
-    for tag_key in tags:
+def _same_graph_content(stored: GraphFileEntry | None, entry: GraphFileEntry) -> bool:
+    return stored is not None and (stored.id, stored.type, stored.title, stored.tags, stored.links) == (
+        entry.id, entry.type, entry.title, entry.tags, entry.links)
+
+
+def _add_tag_usage(
+    entry: GraphFileEntry,
+    relative_path: str,
+    known_tags: dict[str, dict[str, str]],
+    nodes_by_id: dict[str, GraphNode],
+    edges_by_id: dict[str, GraphEdge],
+    diagnostics: list[GraphDiagnostic],
+) -> None:
+    for tag_key in entry.tags:
         group, tag = tag_key.split(":", 1)
         tag_node_id = f"tag:{group}/{tag}"
         known_tag = known_tags.get(tag_key)
         label = str((known_tag or {}).get("displayName") or tag).replace("_", " ").replace("-", " ").strip() or tag
-        nodes_by_id.setdefault(
-            tag_node_id,
-            GraphNode(id=tag_node_id, type="tag", label=label, group=group, tag=tag),
-        )
+        nodes_by_id.setdefault(tag_node_id, GraphNode(id=tag_node_id, type="tag", label=label, group=group, tag=tag))
         _add_edge(
             edges_by_id,
-            source=file_id,
+            source=entry.id,
             target=tag_node_id,
             edge_type="tagUsage",
             weight=2,
@@ -364,32 +317,6 @@ def update_graph_index_for_file(
                     tag=tag_key,
                 )
             )
-
-    for link in links:
-        target = str(link["target"])
-        resolved_target = _resolve_link_target(target, link_lookup)
-        if not resolved_target:
-            diagnostics.append(
-                GraphDiagnostic(
-                    type="unresolvedLink",
-                    severity="warning",
-                    message=f"WikiLink could not be resolved: [[{target}]]",
-                    path=relative_path,
-                    target=target,
-                )
-            )
-            continue
-        _add_edge(
-            edges_by_id,
-            source=file_id,
-            target=str(resolved_target["id"]),
-            edge_type="link",
-            weight=5,
-            reason=_link_reason(link),
-        )
-
-    _prune_orphan_tag_nodes(nodes_by_id, edges_by_id)
-    return _finalize_incremental_index(index, tag_groups, files, nodes_by_id, edges_by_id, diagnostics)
 
 
 def graph_index_from_dict(payload: Any) -> GraphIndex:
@@ -689,26 +616,27 @@ def _normalize_link_target(raw: str) -> str:
 
 def _build_link_lookup(records: list[dict[str, Any]]) -> dict[str, dict[str, Any] | None]:
     lookup: dict[str, dict[str, Any] | None] = {}
-
-    def add(key: str, record: dict[str, Any]) -> None:
-        for clean in {_normalize_link_lookup_key(key), _slugified_link_lookup_key(key), _loose_link_lookup_key(key)}:
-            if not clean:
-                continue
-            if clean not in lookup:
-                lookup[clean] = record
-                continue
-            current = lookup.get(clean)
-            if current and current.get("id") == record.get("id"):
-                continue
-            lookup[clean] = None
-
     for record in records:
-        relative_path = str(record["relative_path"])
-        no_ext = relative_path[:-3] if relative_path.lower().endswith(".md") else relative_path
-        add(relative_path, record)
-        add(no_ext, record)
-        add(Path(no_ext).name, record)
+        for key in _link_keys_of_path(str(record["relative_path"])):
+            if key not in lookup:
+                lookup[key] = record
+                continue
+            current = lookup[key]
+            if current and current.get("id") != record.get("id"):
+                lookup[key] = None  # Two notes answer to this key, so it names neither.
     return lookup
+
+
+# Paths, link targets and ids repeat on every update while their keys depend on the text alone.
+@lru_cache(maxsize=65536)
+def _link_keys_of_path(relative_path: str) -> frozenset[str]:
+    no_ext = relative_path[:-3] if relative_path.lower().endswith(".md") else relative_path
+    return frozenset(
+        key
+        for name in (relative_path, no_ext, Path(no_ext).name)
+        for key in (_normalize_link_lookup_key(name), _slugified_link_lookup_key(name), _loose_link_lookup_key(name))
+        if key
+    )
 
 
 def _resolve_link_target(target: str, lookup: dict[str, dict[str, Any] | None]) -> dict[str, Any] | None:
@@ -765,11 +693,13 @@ def _normalize_link_lookup_key(raw: str) -> str:
     return clean.lower()
 
 
+@lru_cache(maxsize=65536)
 def _slugified_link_lookup_key(raw: str) -> str:
     clean = _normalize_link_lookup_key(raw)
     return "/".join(slugify(part) for part in clean.split("/") if part)
 
 
+@lru_cache(maxsize=65536)
 def _loose_link_lookup_key(raw: str) -> str:
     clean = _normalize_link_lookup_key(raw)
     return "/".join(re.sub(r"[^a-z0-9]+", "", part) for part in clean.split("/") if part)
@@ -791,6 +721,7 @@ def _drop_none(value: dict[str, Any]) -> dict[str, Any]:
     return {key: item for key, item in value.items() if item is not None}
 
 
+@lru_cache(maxsize=65536)
 def _edge_token(value: str) -> str:
     return re.sub(r"[^A-Za-z0-9_.:/-]+", "_", value)
 
