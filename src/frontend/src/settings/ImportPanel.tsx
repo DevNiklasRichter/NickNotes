@@ -41,6 +41,23 @@ const IMPORT_SOURCES = [
         preparing: 'Die Seiten werden gelesen ...',
     },
     {
+        kind: 'evernote',
+        name: 'Evernote',
+        title: 'Evernote',
+        unit: 'Notizen',
+        description: 'Notizbücher als ENEX-Dateien (.enex).',
+        steps: [
+            'In Evernote ein Notizbuch mit der rechten Maustaste anklicken und „Notizbuch exportieren“ wählen.',
+            'Als Format „ENEX“ nehmen und alle Attribute mit exportieren. Der Dateiname wird zum Ordnernamen.',
+            'Alle Dateien hier zusammen auswählen, damit Links zwischen Notizbüchern aufgelöst werden.',
+        ],
+        chooseLabel: 'Dateien wählen',
+        folder: false,
+        fileHint: ['ENEX-Datei', 'ENEX-Dateien'],
+        confirm: '',
+        preparing: 'Die Notizbücher werden gelesen ...',
+    },
+    {
         kind: 'onenote',
         name: 'OneNote',
         title: 'OneNote',

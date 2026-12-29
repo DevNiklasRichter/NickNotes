@@ -149,7 +149,7 @@ werden gemeinsam projiziert. Task-Typen gelten unabhaengig vom Ordner.
 ### Import aus anderen Tools
 
 Das Paket `nicknotes_backend/importers/` trennt Lesen und Schreiben. Ein Leser je
-Quelle (`ImportReader`: `markdown.py`, `notion.py`, `onenote.py`) liefert neutrale Datensaetze
+Quelle (`ImportReader`: `evernote.py`, `markdown.py`, `notion.py`, `onenote.py`) liefert neutrale Datensaetze
 und schreibt nie in die NoteBase. Er arbeitet in zwei Durchgaengen: erst alle
 Koepfe (`NoteHead`), dann Notiz fuer Notiz (`ImportedNote`). Links auf Notizen
 und Medien stehen dabei als Platzhalter mit Zufalls-Token im Text. Der eine
@@ -215,6 +215,21 @@ ebenso Auswahlwerte, aus denen sich kein Tag bilden laesst.
 Daten werden nur umgeschrieben, wenn sie eindeutig lesbar sind. Es entstehen
 keine Tasks. Der Export als Markdown & CSV wird schon in der Vorschau abgelehnt
 (`import.notion.markdown_export`).
+
+Evernote (`kind: evernote`, mehrere `.enex`, je Datei ein Notizbuch; `A@@@B`
+ergibt zwei Ordnerebenen): Die Dateien werden mit `expat` gestreamt und duerfen
+bis 8 GB gross sein. Durchgang 1 merkt sich je Notiz Kopfdaten und Byte-Position,
+Durchgang 2 liest genau diesen Abschnitt; Anhaenge werden stueckweise in
+Temporaerdateien dekodiert. Eine interne DTD (Entities) wird abgelehnt, externe
+DTDs werden nie geladen. `import_id` ist ein SHA-256 aus Notizbuch, Titel,
+Erstellzeit und laufender Nummer bei Gleichstand, unabhaengig von der Reihenfolge
+der Auswahl. `en-media` verweist per MD5 auf den Anhang, nicht verwendete Anhaenge
+stehen am Notizende. Notizlinks enthalten keine auffindbare ID und werden nur bei
+eindeutigem Titel aufgeloest. Tasks werden To-dos an der Stelle ihrer Gruppe,
+`en-crypt` wird nie uebernommen. Nach einer defekten Stelle geht es mit der
+naechsten Notiz weiter. Zusatzfelder: `evernote_source_url`, `evernote_author`,
+`evernote_tags` (kein Tag bildbar), `evernote_created`/`evernote_updated`
+(unlesbare Zeit).
 
 OneNote: OneNote Desktop exportiert eine `.onepkg` per COM, pro Seite entsteht
 eine Notiz unter `<Ziel>/<Notizbuch>/<Abschnittsgruppen>/<Abschnitt>/`.

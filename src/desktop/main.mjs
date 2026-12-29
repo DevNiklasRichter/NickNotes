@@ -94,6 +94,10 @@ const updates=createUpdateService({
   },
 })
 const IMPORT_DIALOGS = {
+  evernote: {
+    properties: ['openFile', 'multiSelections'],
+    filters: [{name: 'Evernote-Export (ENEX)', extensions: ['enex']}],
+  },
   notion: {
     properties: ['openFile', 'multiSelections'],
     filters: [{name: 'Notion-Export (ZIP)', extensions: ['zip']}],

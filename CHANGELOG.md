@@ -21,6 +21,10 @@ Abschnitt der nächsten Version.
   wähle die ZIP-Datei unter Einstellungen → Import. Seiten samt Unterseiten,
   Links, Bilder, Anhänge, Tabellen und Eigenschaften werden übernommen;
   Auswahlfelder werden auf Wunsch zu Tags.
+- Du kannst jetzt aus Evernote umziehen: Wähle deine exportierten Notizbücher
+  (`.enex`) unter Einstellungen → Import. Notizen, Tags, Anhänge, Checklisten
+  und Aufgaben werden übernommen; Links zwischen Notizen, wenn der Titel
+  eindeutig ist. Verschlüsselte Abschnitte bleiben außen vor.
 - Ein Klick auf einen Anhang (z. B. eine PDF) in einer Notiz zeigt die Datei im
   Windows-Explorer.
 
