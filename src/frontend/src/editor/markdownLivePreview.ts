@@ -389,7 +389,8 @@ type ParsedMarkdownTable = {
   hasColumnWidths: boolean
 }
 
-function splitMarkdownTableRow(lineText: string): string[] {
+// A cell keeps its Markdown source; only the `\|` of the table syntax is taken off and put back.
+export function splitMarkdownTableRow(lineText: string): string[] {
   let text = lineText.trim()
   if (text.startsWith('|')) {
     text = text.slice(1)
@@ -403,7 +404,7 @@ function splitMarkdownTableRow(lineText: string): string[] {
   let escaped = false
   for (const char of text) {
     if (escaped) {
-      current += char
+      current += char === '|' ? char : `\\${char}`
       escaped = false
       continue
     }
@@ -417,6 +418,9 @@ function splitMarkdownTableRow(lineText: string): string[] {
       continue
     }
     current += char
+  }
+  if (escaped) {
+    current += '\\'
   }
   cells.push(current.trim())
   return cells
@@ -441,8 +445,7 @@ function decodeMarkdownTableCell(value: string): string {
 function escapeMarkdownTableCell(value: string): string {
   return value
     .replace(/\r?\n/g, '<br>')
-    .replace(/\\/g, '\\\\')
-    .replace(/\|/g, '\\|')
+    .replace(/\\.|\|/g, (match) => (match === '|' ? '\\|' : match))
     .trim()
 }
 
@@ -491,7 +494,7 @@ export function parseMarkdownTableWidthComment(lineText: string): number[] | nul
   return widths.length > 0 ? widths : null
 }
 
-function serializeMarkdownTable(
+export function serializeMarkdownTable(
   headers: readonly string[],
   rows: readonly (readonly string[])[],
   columnWidths: readonly number[] = [],
@@ -634,6 +637,13 @@ function collectMarkdownTableInlineTokens(lineText: string, context: MarkdownTab
   return tokens.sort((left, right) => left.from - right.from || left.priority - right.priority || right.to - left.to)
 }
 
+/** A backslash before punctuation is not shown, except inside code. */
+function createTableTextNode(source: string): Text {
+  const parts = source.split(/(`[^`]*`)/)
+  const shown = parts.map((part, index) => (index % 2 ? part : part.replace(/\\([!-/:-@[-`{-~])/g, '$1')))
+  return document.createTextNode(shown.join(''))
+}
+
 function appendRenderedMarkdownTableLine(parent: HTMLElement, lineText: string, context: MarkdownTableRenderContext): void {
   const tokens = collectMarkdownTableInlineTokens(lineText, context)
   let cursor = 0
@@ -642,13 +652,13 @@ function appendRenderedMarkdownTableLine(parent: HTMLElement, lineText: string, 
       continue
     }
     if (token.from > cursor) {
-      parent.appendChild(document.createTextNode(lineText.slice(cursor, token.from)))
+      parent.appendChild(createTableTextNode(lineText.slice(cursor, token.from)))
     }
     parent.appendChild(token.createElement())
     cursor = token.to
   }
   if (cursor < lineText.length) {
-    parent.appendChild(document.createTextNode(lineText.slice(cursor)))
+    parent.appendChild(createTableTextNode(lineText.slice(cursor)))
   }
 }
 
@@ -1408,7 +1418,9 @@ function parseMarkdownLinksInLine(lineText: string, lineFrom: number): ParsedMar
     const prefixLength = result[1]?.length ?? 0
     const text = (result[2] ?? '').trim()
     const url = extractMarkdownTarget(result[3] ?? '')
-    if (full && text && url) {
+    // `[a\](x)` is text: the backslash takes the bracket's meaning away.
+    const escaped = /(?<!\\)(\\\\)*\\$/.test(result[2] ?? '')
+    if (full && text && url && !escaped) {
       const from = lineFrom + result.index + prefixLength
       matches.push({
         from,
@@ -2197,6 +2209,12 @@ function buildDecorations(view: EditorView, options: LivePreviewOptions): Decora
           const owner = ancestorRange(node.node, CODE_OWNER_NAMES)
           const isActive = owner ? intersectsSelection(owner.from, owner.to, selections) : intersectsSelection(node.from, node.to, selections)
           addSyntaxVisibilityRange(entries, node.from, node.to, isActive)
+          return
+        }
+
+        if (node.name === 'Escape') {
+          // Only the backslash is syntax; the character behind it is the text.
+          addSyntaxVisibilityRange(entries, node.from, node.from + 1, intersectsSelection(node.from, node.to, selections))
           return
         }
 

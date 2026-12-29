@@ -15,7 +15,7 @@ def transform_prose(body, transform):
         elif fence is not None:
             output.append(line)
         else:
-            output.append(''.join(part if part.startswith('`') else transform(part) for part in re.split(r'(`+[^`]*`+)', line)))
+            output.append(''.join(part if part.startswith('`') else transform(part) for part in re.split(r'((?<!\\)`+[^`]*`+)', line)))
     return ''.join(output)
 
 

@@ -95,6 +95,10 @@ const updates=createUpdateService({
   },
 })
 const IMPORT_DIALOGS = {
+  notion: {
+    properties: ['openFile', 'multiSelections'],
+    filters: [{name: 'Notion-Export (ZIP)', extensions: ['zip']}],
+  },
   markdown: {
     properties: ['openDirectory'],
   },

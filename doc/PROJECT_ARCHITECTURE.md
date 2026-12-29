@@ -149,7 +149,7 @@ werden gemeinsam projiziert. Task-Typen gelten unabhaengig vom Ordner.
 ### Import aus anderen Tools
 
 Das Paket `nicknotes_backend/importers/` trennt Lesen und Schreiben. Ein Leser je
-Quelle (`ImportReader`: `markdown.py`, `onenote.py`) liefert neutrale Datensaetze
+Quelle (`ImportReader`: `markdown.py`, `notion.py`, `onenote.py`) liefert neutrale Datensaetze
 und schreibt nie in die NoteBase. Er arbeitet in zwei Durchgaengen: erst alle
 Koepfe (`NoteHead`), dann Notiz fuer Notiz (`ImportedNote`). Links auf Notizen
 und Medien stehen dabei als Platzhalter mit Zufalls-Token im Text. Der eine
@@ -163,7 +163,8 @@ Systemordnern landen. Reindex, Tags (`VaultManager.register_tags`:
 ein Schreibvorgang, ein Neuaufbau der Tagseiten) und Graph folgen einmal am Ende.
 
 Routen: `POST /imports/preview`, `POST /imports/start` mit
-`{kind, sourcePaths, targetFolder, options}` und `GET /imports/status`;
+`{kind, sourcePaths, targetFolder, options}` (`options` hat je `kind` ein
+eigenes Modell ohne Zusatzfelder) und `GET /imports/status`;
 Fehlercodes `import.<grund>`. Der Bericht liegt unter `.system/imports/<kind>/`.
 Welche Dateien sich waehlen lassen, legt der Electron-Hauptprozess je `kind`
 fest (`IMPORT_DIALOGS`), nicht der Renderer.
@@ -196,6 +197,24 @@ Anhang-Links (`/.media/...`) zeigt ein Klick im Editor im Windows-Explorer
 (`shell:showMediaFile`); die Datei wird nie geoeffnet. Der Hauptprozess fragt den
 NoteBase-Pfad beim Dienst ab und erlaubt nur Dateien, die aufgeloest unter
 `.media/` liegen (`src/desktop/media-path.mjs`).
+
+HTML-Quellen wandelt `importers/html_markdown.py` um (`HTMLParser`, begrenzte
+Tiefe, lineare Laufzeit; Besonderheiten einer Quelle nur ueber `HtmlHooks`).
+Text, der wie Markdown aussieht, wird mit Backslashes maskiert, Code nie. Der
+Editor blendet diese Backslashes aus und behaelt sie beim Bearbeiten von
+Tabellen.
+
+Notion (`kind: notion`, eine oder mehrere ZIP-Dateien, HTML-Export): alle Teile
+werden gemeinsam gelesen, der Ordner `Export-...` und `index.html` entfallen.
+`import_id` ist die 32-stellige Seiten-ID; Seiten werden nur darueber verknuepft.
+Ordner heissen wie die Titel der Elternseiten, IDs stehen nie in Pfaden.
+Auswahlfelder werden Tags (Gruppe = Feldname, Feld `Tags` = `topic`; per
+`tagsFromSelects` abschaltbar), Erstellt/Geaendert die Zeitstempel, Relationen
+und Dateien ein Abschnitt `## Verknüpfungen`, uebrige Felder `notion_<Name>`,
+ebenso Auswahlwerte, aus denen sich kein Tag bilden laesst.
+Daten werden nur umgeschrieben, wenn sie eindeutig lesbar sind. Es entstehen
+keine Tasks. Der Export als Markdown & CSV wird schon in der Vorschau abgelehnt
+(`import.notion.markdown_export`).
 
 OneNote: OneNote Desktop exportiert eine `.onepkg` per COM, pro Seite entsteht
 eine Notiz unter `<Ziel>/<Notizbuch>/<Abschnittsgruppen>/<Abschnitt>/`.

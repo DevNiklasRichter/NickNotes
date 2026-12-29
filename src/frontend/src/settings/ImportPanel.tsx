@@ -24,6 +24,23 @@ const IMPORT_SOURCES = [
         preparing: 'Die Notizen werden gelesen ...',
     },
     {
+        kind: 'notion',
+        name: 'Notion',
+        title: 'Notion',
+        unit: 'Seiten',
+        description: 'Der HTML-Export aus Notion als ZIP-Datei.',
+        steps: [
+            'In Notion „Einstellungen → Allgemein → Gesamten Workspace-Inhalt exportieren“ wählen.',
+            'Als Format „HTML“ nehmen (nicht „Markdown & CSV“), alles einschließen und „Ordner für Unterseiten“ einschalten.',
+            'Die heruntergeladene ZIP-Datei hier auswählen, ohne sie zu entpacken.',
+        ],
+        chooseLabel: 'ZIP wählen',
+        folder: false,
+        fileHint: ['ZIP-Datei', 'ZIP-Dateien'],
+        confirm: '',
+        preparing: 'Die Seiten werden gelesen ...',
+    },
+    {
         kind: 'onenote',
         name: 'OneNote',
         title: 'OneNote',
@@ -63,6 +80,7 @@ export function ImportPanel({ hidden, backendUrl, vaultLoaded, operation, onOper
     const [sourcePaths, setSourcePaths] = useState<string[]>([]);
     const [targetFolder, setTargetFolder] = useState<string>(IMPORT_SOURCES[0].name);
     const [targetEdited, setTargetEdited] = useState(false);
+    const [tagsFromSelects, setTagsFromSelects] = useState(true);
     const [preview, setPreview] = useState<ImportPreviewResponse | null>(null);
     const [status, setStatus] = useState<ImportStatusResponse | null>(null);
     const [result, setResult] = useState<ImportResponse['import'] | null>(null);
@@ -115,7 +133,7 @@ export function ImportPanel({ hidden, backendUrl, vaultLoaded, operation, onOper
             onOperationChange(null);
         }
     };
-    const request = () => JSON.stringify({ kind: source.kind, sourcePaths, targetFolder });
+    const request = () => JSON.stringify({ kind: source.kind, sourcePaths, targetFolder, options: source.kind === 'notion' ? { tagsFromSelects } : {} });
 
     const chooseSources = () => run('picker', async () => {
         const selected = await window.nicknotes?.selectImportSources?.(source.kind);
@@ -188,6 +206,13 @@ export function ImportPanel({ hidden, backendUrl, vaultLoaded, operation, onOper
                             </div>
                         ))}
                     </div>
+                ) : null}
+
+                {source.kind === 'notion' ? (
+                    <label className="import-option">
+                        <input type="checkbox" checked={tagsFromSelects} disabled={pending} onChange={(event) => { setTagsFromSelects(event.target.checked); reset(); }} />
+                        <span>Auswahlfelder als Tags übernehmen</span>
+                    </label>
                 ) : null}
 
                 <div className="import-actions">

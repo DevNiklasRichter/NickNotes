@@ -1,6 +1,6 @@
 from __future__ import annotations
 from typing import Any, Literal
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, ValidationInfo, field_validator
 from .config import TAG_GROUP_DEFAULT_COLOR
 
 class VaultOpenRequest(BaseModel):
@@ -182,12 +182,23 @@ class NoImportOptions(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
 
+class NotionImportOptions(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    tags_from_selects: bool = Field(default=True, alias="tagsFromSelects")
+
+
 class ImportRequest(BaseModel):
     """One import source kind; `options` is validated per kind."""
-    kind: Literal["markdown", "onenote"]
+    kind: Literal["markdown", "notion", "onenote"]
     source_paths: list[str] = Field(default_factory=list, alias="sourcePaths")
     target_folder: str = Field(default="", alias="targetFolder")
-    options: NoImportOptions = Field(default_factory=NoImportOptions)
+    options: NotionImportOptions | NoImportOptions = Field(default_factory=dict, validate_default=True)
+
+    @field_validator("options", mode="before")
+    @classmethod
+    def _options_of_kind(cls, value: Any, info: ValidationInfo) -> BaseModel:
+        model = NotionImportOptions if info.data.get("kind") == "notion" else NoImportOptions
+        return model.model_validate(value or {})
 
 
 class TodoToggleRequest(BaseModel):

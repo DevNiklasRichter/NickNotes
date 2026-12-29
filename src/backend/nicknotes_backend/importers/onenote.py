@@ -22,6 +22,17 @@ from urllib.parse import unquote, urlparse
 from xml.etree import ElementTree as ET
 
 from .archive import resolve_source_paths
+from .html_markdown import (
+    BLOCKED_LINK_SCHEMES,
+    Block,
+    Run,
+    apply_style_traits,
+    clean_lines,
+    escape_block_start,
+    escape_link_target,
+    join_blocks,
+    render_runs,
+)
 from .model import (
     ImportedAsset,
     ImportedNote,
@@ -67,7 +78,6 @@ _QUOTE_STYLES = {"blockquote", "cite"}
 _INK_ELEMENTS = {"InkDrawing", "InkParagraph", "InkWord"}
 _FILE_ELEMENTS = {"InsertedFile", "MediaFile"}
 _PAGE_OBJECT_ELEMENTS = {"Outline", "Image", "InkDrawing", *_FILE_ELEMENTS}
-_BLOCKED_LINK_SCHEMES = {"javascript", "vbscript", "data"}
 
 
 # Written with a BOM so Windows PowerShell 5.1 reads the umlauts in its messages correctly.
@@ -684,12 +694,6 @@ class _LinkResolver:
 
 
 @dataclass
-class _Block:
-    kind: str
-    text: str
-
-
-@dataclass
 class _ConvertedPage:
     body: str
     created: datetime | None
@@ -748,7 +752,7 @@ class _PageConverter:
         self.in_cell = False
 
     def convert(self) -> _ConvertedPage:
-        blocks: list[_Block] = []
+        blocks: list[Block] = []
         for element in self._page_objects_in_reading_order():
             name = _local_name(element)
             if name == "Outline":
@@ -764,7 +768,7 @@ class _PageConverter:
         created = _parse_onenote_datetime(self.root.get("dateTime"))
         updated = _parse_onenote_datetime(self.root.get("lastModifiedTime"))
         return _ConvertedPage(
-            body=_join_blocks(blocks),
+            body=join_blocks(blocks),
             created=created,
             updated=updated or created,
             page_level=page_level,
@@ -790,7 +794,7 @@ class _PageConverter:
             keyed.append(((round(last_y), last_x, index), child))
         return [element for _key, element in sorted(keyed, key=lambda item: item[0])]
 
-    def _container(self, container: ET.Element, indent: str, blocks: list[_Block]) -> None:
+    def _container(self, container: ET.Element, indent: str, blocks: list[Block]) -> None:
         for child in container:
             name = _local_name(child)
             if name == "OE":
@@ -800,12 +804,12 @@ class _PageConverter:
             else:
                 self._object(child, indent, blocks)
 
-    def _object(self, element: ET.Element, indent: str, blocks: list[_Block]) -> None:
+    def _object(self, element: ET.Element, indent: str, blocks: list[Block]) -> None:
         name = _local_name(element)
         if name == "Table":
             table = self._table(element)
             if table:
-                blocks.append(_Block("table", table))
+                blocks.append(Block("table", table))
         elif name == "Image":
             self._append_line(self._image(element), indent, "image", blocks)
         elif name in _FILE_ELEMENTS:
@@ -814,12 +818,12 @@ class _PageConverter:
             self.ink_count += 1
 
     @staticmethod
-    def _append_line(line: str, indent: str, kind: str, blocks: list[_Block]) -> None:
+    def _append_line(line: str, indent: str, kind: str, blocks: list[Block]) -> None:
         if line:
             # Inside a list item the object stays part of the item instead of breaking the list.
-            blocks.append(_Block("list", f"{indent}{line}") if indent else _Block(kind, line))
+            blocks.append(Block("list", f"{indent}{line}") if indent else Block(kind, line))
 
-    def _oe(self, oe: ET.Element, indent: str, blocks: list[_Block]) -> None:
+    def _oe(self, oe: ET.Element, indent: str, blocks: list[Block]) -> None:
         for attribute in ("author", "lastModifiedBy"):
             author = " ".join(oe.get(attribute, "").split())
             if author:
@@ -855,29 +859,29 @@ class _PageConverter:
             line_text = (" ".join(text.split()) + tag_suffix).strip()
             box = "[x]" if checked else "[ ]"
             if self.in_cell:
-                blocks.append(_Block("list", f"{box} {line_text}"))
+                blocks.append(Block("list", f"{box} {line_text}"))
             else:
                 block_ref = f"nn-todo_{uuid.uuid4().hex[:16]}"
                 tail = format_todo_tail(line_text or "...", block_ref, created_at, completed_at if checked else None)
-                blocks.append(_Block("list", f"{indent}- {box} {tail}"))
+                blocks.append(Block("list", f"{indent}- {box} {tail}"))
             child_indent = indent + "  "
         elif text or tag_suffix:
             content = (text + tag_suffix).strip()
             if list_marker:
                 continuation = indent + " " * (len(list_marker) + 1)
                 lines = content.split("\n")
-                blocks.append(_Block("list", "\n".join([f"{indent}{list_marker} {lines[0]}", *(continuation + line for line in lines[1:])])))
+                blocks.append(Block("list", "\n".join([f"{indent}{list_marker} {lines[0]}", *(continuation + line for line in lines[1:])])))
                 child_indent = continuation
             elif style in _HEADING_LEVELS and not indent:
-                blocks.append(_Block("heading", f"{'#' * _HEADING_LEVELS[style]} {' '.join(content.split())}"))
+                blocks.append(Block("heading", f"{'#' * _HEADING_LEVELS[style]} {' '.join(content.split())}"))
             elif style == "code" and not indent:
-                blocks.append(_Block("code", text))
+                blocks.append(Block("code", text))
             elif style in _QUOTE_STYLES and not indent:
-                blocks.append(_Block("quote", "\n".join(f"> {line}" for line in content.split("\n"))))
+                blocks.append(Block("quote", "\n".join(f"> {line}" for line in content.split("\n"))))
             elif indent:
-                blocks.append(_Block("list", "\n".join(indent + line for line in content.split("\n"))))
+                blocks.append(Block("list", "\n".join(indent + line for line in content.split("\n"))))
             else:
-                blocks.append(_Block("text", _escape_block_start(content)))
+                blocks.append(Block("text", escape_block_start(content)))
         elif list_marker:
             child_indent = indent + " " * (len(list_marker) + 1)
 
@@ -906,7 +910,7 @@ class _PageConverter:
         if not raw.strip():
             return ""
         style = ";".join(part for part in (inherited_style, element.get("style", "")) if part)
-        return _InlineMarkdown(_apply_style_traits(set(), style), self.resolver).convert(raw, plain=code)
+        return _InlineMarkdown(apply_style_traits(set(), style), self.resolver).convert(raw, plain=code)
 
     def _table(self, table: ET.Element) -> str:
         rows: list[list[str]] = []
@@ -925,7 +929,7 @@ class _PageConverter:
         return "\n".join(lines)
 
     def _cell(self, cell: ET.Element) -> str:
-        blocks: list[_Block] = []
+        blocks: list[Block] = []
         previous = self.in_cell
         self.in_cell = True
         try:
@@ -1001,70 +1005,6 @@ def _onenote_timestamp(value: Any) -> str:
     return parsed.isoformat(timespec="seconds") if parsed else ""
 
 
-_BLOCK_START_PATTERN = re.compile(r"^(#{1,6}\s|>|\d{1,9}[.)]\s|[-+*]\s)")
-
-
-def _escape_block_start(text: str) -> str:
-    """Keeps plain OneNote paragraphs from turning into headings, quotes or lists in Markdown."""
-    return f"\\{text}" if _BLOCK_START_PATTERN.match(text) else text
-
-
-def _join_blocks(blocks: list[_Block]) -> str:
-    lines: list[str] = []
-    previous = ""
-    for block in blocks:
-        if not block.text.strip():
-            continue
-        if block.kind == "code":
-            if previous != "code":
-                if lines:
-                    lines.append("")
-                lines.append("```")
-            lines.extend(block.text.split("\n"))
-            previous = "code"
-            continue
-        if previous == "code":
-            lines.append("```")
-        if lines and not (previous == block.kind and block.kind in {"list", "quote"}):
-            lines.append("")
-        lines.extend(block.text.split("\n"))
-        previous = block.kind
-    if previous == "code":
-        lines.append("```")
-    return "\n".join(lines).strip()
-
-
-def _apply_style_traits(traits: set[str], style: str | None) -> set[str]:
-    for declaration in _clean_optional_text(style).split(";"):
-        if ":" not in declaration:
-            continue
-        key, value = declaration.split(":", 1)
-        key = key.strip().lower()
-        value = " ".join(value.strip().lower().split())
-        if key == "font-weight":
-            if value == "bold" or value == "bolder" or (value.isdigit() and int(value) >= 600):
-                traits.add("bold")
-            elif value == "normal" or (value.isdigit() and int(value) < 600):
-                traits.discard("bold")
-        elif key == "font-style":
-            if "italic" in value or "oblique" in value:
-                traits.add("italic")
-            elif value == "normal":
-                traits.discard("italic")
-        elif key == "text-decoration" and "line-through" in value:
-            traits.add("strike")
-        elif key == "font-family" and any(font in value for font in ("consolas", "courier", "monospace", "lucida console")):
-            traits.add("code")
-    return traits
-
-
-@dataclass
-class _Run:
-    text: str
-    traits: frozenset[str]
-    link: int | None
-
-
 _VOID_TAGS = {"br", "img", "wbr", "hr", "meta", "link", "input", "col", "area", "base", "source"}
 
 
@@ -1076,7 +1016,7 @@ class _InlineMarkdown(HTMLParser):
         self.base = frozenset(base_traits)
         self.resolver = resolver
         self.stack: list[tuple[str, frozenset[str], int | None]] = []
-        self.runs: list[_Run] = []
+        self.runs: list[Run] = []
         self.links: list[str] = []
 
     def convert(self, fragment: str, *, plain: bool = False) -> str:
@@ -1084,17 +1024,17 @@ class _InlineMarkdown(HTMLParser):
             self.feed(fragment)
             self.close()
         except Exception:  # Malformed fragments fall back to their text instead of failing the page.
-            return _clean_lines(unescape(re.sub(r"<[^>]+>", "", fragment)), keep_spaces=plain)
+            return clean_lines(unescape(re.sub(r"<[^>]+>", "", fragment)), keep_spaces=plain)
         if plain:
-            return _clean_lines("".join(run.text for run in self.runs), keep_spaces=True)
+            return clean_lines("".join(run.text for run in self.runs), keep_spaces=True)
         parts: list[str] = []
         for link, group in groupby(self.runs, key=lambda run: run.link):
             runs = list(group)
             if link is None:
-                parts.append(_render_runs(runs, linkify=True))
+                parts.append(render_runs(runs, linkify=True))
             else:
-                parts.append(self._render_link(self.links[link], _render_runs(runs, linkify=False)))
-        return _clean_lines("".join(parts))
+                parts.append(self._render_link(self.links[link], render_runs(runs, linkify=False)))
+        return clean_lines("".join(parts))
 
     def _current(self) -> tuple[frozenset[str], int | None]:
         if self.stack:
@@ -1105,12 +1045,12 @@ class _InlineMarkdown(HTMLParser):
     def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
         traits, link = self._current()
         if tag == "br":
-            self.runs.append(_Run("\n", traits, link))
+            self.runs.append(Run("\n", traits, link))
             return
         if tag in _VOID_TAGS:
             return
         attributes = {key.lower(): value or "" for key, value in attrs}
-        next_traits = _apply_style_traits(set(traits), attributes.get("style", ""))
+        next_traits = apply_style_traits(set(traits), attributes.get("style", ""))
         if tag in {"b", "strong"}:
             next_traits.add("bold")
         elif tag in {"i", "em"}:
@@ -1137,7 +1077,7 @@ class _InlineMarkdown(HTMLParser):
 
     def handle_data(self, data: str) -> None:
         traits, link = self._current()
-        self.runs.append(_Run(data, traits, link))
+        self.runs.append(Run(data, traits, link))
 
     def _render_link(self, href: str, label: str) -> str:
         href = _clean_optional_text(href)
@@ -1148,68 +1088,9 @@ class _InlineMarkdown(HTMLParser):
             title = _onenote_wiki_target_from_href(href)
             return wikilink(title, label) if title else label
         scheme = urlparse(href).scheme.lower()
-        if not href or not scheme or scheme in _BLOCKED_LINK_SCHEMES:
+        if not href or not scheme or scheme in BLOCKED_LINK_SCHEMES:
             return label
-        return f"[{escape_link_label(label or href)}]({_escape_markdown_link_target(href)})"
-
-
-def _render_runs(runs: list[_Run], *, linkify: bool) -> str:
-    merged: list[_Run] = []
-    for run in runs:
-        if merged and merged[-1].traits == run.traits:
-            merged[-1] = _Run(merged[-1].text + run.text, run.traits, run.link)
-        else:
-            merged.append(run)
-    rendered: list[str] = []
-    for run in merged:
-        segments = []
-        for segment in run.text.replace("\xa0", " ").split("\n"):
-            match = re.match(r"^(\s*)(.*?)(\s*)$", segment, flags=re.DOTALL)
-            lead, core, trail = match.groups() if match else ("", segment, "")
-            segments.append(f"{lead}{_wrap_markup(core, run.traits, linkify)}{trail}")
-        rendered.append("\n".join(segments))
-    return "".join(rendered)
-
-
-def _wrap_markup(core: str, traits: frozenset[str], linkify: bool) -> str:
-    if not core:
-        return ""
-    if "code" in traits:
-        return f"`` {core} ``" if "`" in core else f"`{core}`"
-    text = _linkify_plain_urls(core) if linkify else core
-    # Markers wrap only visible text; "**Text **" would not render as bold.
-    if "strike" in traits:
-        text = f"~~{text}~~"
-    if "italic" in traits:
-        text = f"*{text}*"
-    if "bold" in traits:
-        text = f"**{text}**"
-    return text
-
-
-def _clean_lines(text: str, *, keep_spaces: bool = False) -> str:
-    lines: list[str] = []
-    for line in text.replace("\xa0", " ").replace("\r", "").split("\n"):
-        clean = line.rstrip() if keep_spaces else " ".join(line.split())
-        if clean.strip():
-            lines.append(clean)
-    return "\n".join(lines)
-
-
-def _linkify_plain_urls(markdown: str) -> str:
-    def replace(match: re.Match[str]) -> str:
-        url = match.group(0)
-        trailing = ""
-        while url and url[-1] in ".,;:!?)]}":
-            trailing = url[-1] + trailing
-            url = url[:-1]
-        return f"[{url}]({_escape_markdown_link_target(url)}){trailing}"
-
-    return re.sub(r"(?<![\[(<])https?://[^\s<>\]]+", replace, markdown)
-
-
-def _escape_markdown_link_target(target: str | None) -> str:
-    return _clean_optional_text(target).replace(" ", "%20").replace("(", "%28").replace(")", "%29")
+        return f"[{escape_link_label(label or href)}]({escape_link_target(href)})"
 
 
 def _onenote_wiki_target_from_href(href: str | None) -> str:
