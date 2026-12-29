@@ -40,15 +40,16 @@ const quickCaptureView = process.argv.includes('--quick-capture')
 const templatesView = process.argv.includes('--templates')
 const pdfView = process.argv.includes('--pdf')
 const backupView = process.argv.includes('--backup')
+const firstStartView = process.argv.includes('--first-start')
 const reviewFromArg = process.argv.slice(2).find(arg => /^--review-from=\d+$/.test(arg))
 const reviewFrom = reviewFromArg ? Number(reviewFromArg.split('=')[1]) : 1
-if (process.argv.slice(2).some(arg => !['--review','--edges-only','--foundations','--menus','--tags','--graph','--editor-menus','--sidebar-menus','--suggestions','--create-dialog','--tag-matching','--settings-dialog','--filters','--properties','--tooltips','--search-commands','--writing-mode','--feedback','--inline','--whats-new','--focus','--quick-capture','--templates','--pdf','--backup'].includes(arg) && arg !== reviewFromArg)) throw new Error('Usage: npm run ux:baseline -- [--review] [--review-from=N] [--edges-only] [--foundations] [--menus] [--tags] [--graph] [--editor-menus] [--sidebar-menus] [--suggestions] [--create-dialog] [--tag-matching] [--settings-dialog] [--filters] [--properties] [--tooltips] [--search-commands] [--writing-mode] [--feedback] [--inline] [--whats-new] [--focus] [--quick-capture] [--templates] [--pdf] [--backup]')
+if (process.argv.slice(2).some(arg => !['--review','--edges-only','--foundations','--menus','--tags','--graph','--editor-menus','--sidebar-menus','--suggestions','--create-dialog','--tag-matching','--settings-dialog','--filters','--properties','--tooltips','--search-commands','--writing-mode','--feedback','--inline','--whats-new','--focus','--quick-capture','--templates','--pdf','--backup','--first-start'].includes(arg) && arg !== reviewFromArg)) throw new Error('Usage: npm run ux:baseline -- [--review] [--review-from=N] [--edges-only] [--foundations] [--menus] [--tags] [--graph] [--editor-menus] [--sidebar-menus] [--suggestions] [--create-dialog] [--tag-matching] [--settings-dialog] [--filters] [--properties] [--tooltips] [--search-commands] [--writing-mode] [--feedback] [--inline] [--whats-new] [--focus] [--quick-capture] [--templates] [--pdf] [--backup] [--first-start]')
 const input = review ? createInterface({input: process.stdin, output: process.stdout}) : null
 const report = {
   sourceCommit: null, startedAt: new Date().toISOString(),
   runtime: {node: process.version, platform: process.platform},
   fixture: 'Synthetic Markdown only; recovery journal is staged, conflict is a real external file edit.',
-  screenshots: [], checks: {}, pageErrors: [], requests: [],
+  screenshots: [], checks: {}, pageErrors: [], requests: [], failedRequests: [],
 }
 const git = spawn('git', ['rev-parse', 'HEAD'], {cwd: root, windowsHide: true})
 let commit = ''
@@ -1031,7 +1032,7 @@ async function verifySuggestionMenus() {
 }
 
 async function verifyCreateDialogLaunch() {
-  const trigger=page.getByRole('button',{name:'NoteBase erstellen',exact:true})
+  const trigger=page.getByRole('button',{name:/^Leer anfangen/})
   const dialog=page.getByRole('dialog',{name:'Neue NoteBase erstellen',exact:true})
   const requests=()=>report.requests.filter(req=>req.endpoint==='/notebase/create').length
   const before=requests()
@@ -2458,6 +2459,52 @@ async function verifyPdfExport() {
   await openNote('Arbeitsnotiz')  // the shared tail continues with this note
 }
 
+async function verifyFirstStart() {
+  const freshStart = async () => {
+    // The service still has a NoteBase open and the window would take it over; pretend it was restarted.
+    await page.route('**/state', route => route.fulfill({json: {ok: true, vaultLoaded: false}}))
+    await page.evaluate(() => localStorage.clear())
+    await page.reload()
+    await expect(page.getByRole('button', {name: /^Beispiel ansehen/})).toBeVisible()
+  }
+  const create = async (choice, title, submit, name) => {
+    await page.getByRole('button', {name: choice}).click()
+    const dialog = page.getByRole('dialog', {name: title, exact: true})
+    await expect(dialog.getByLabel('Speicherort', {exact: true})).not.toHaveValue('')  // the Documents folder is suggested
+    await dialog.getByLabel('Speicherort', {exact: true}).fill(scratch)
+    if (name) await dialog.getByLabel('NoteBase-Name', {exact: true}).fill(name)
+    await page.unroute('**/state')
+    await dialog.getByRole('button', {name: submit, exact: true}).click()
+    await expect(dialog).toHaveCount(0)
+  }
+  await expect(page.locator('[data-launch-capture]')).toHaveCount(0)
+  await capture('first-start', 'First start: three ways in, no draft field')
+  await create(/^Beispiel ansehen/, 'Beispiel anlegen', 'Beispiel anlegen')
+  await expect(page.locator('.note-body-editor .cm-content').first()).toContainText('Diese kleine NoteBase zeigt')
+  await page.waitForTimeout(800)
+  assert.equal(await page.getByText('gerade nicht erreichbar').count(), 0, 'Creating the example raises no error message: ' + JSON.stringify(report.failedRequests))
+  await capture('first-start-example', 'The example opens with its start note')
+  await page.locator('.activity-rail').getByRole('button', {name: 'Tasks', exact: false}).click()
+  await expect(page.getByText('Einladungen verschicken').first()).toBeVisible()
+  await capture('first-start-example-tasks', 'Tasks of the example are due in the coming days')
+  await freshStart()
+  await create(/^Notizen importieren/, 'NoteBase für deine Notizen', 'Weiter zum Import', 'Importziel')
+  const settings = page.getByRole('dialog', {name: 'Einstellungen', exact: true})
+  await expect(settings.getByRole('group', {name: 'Quelle', exact: true})).toBeVisible()
+  await capture('first-start-import', 'Import follows directly after creating the NoteBase')
+  await page.getByRole('button', {name: 'Einstellungen schließen'}).click()
+  await expect(page.getByRole('button', {name: 'Erste Notiz schreiben', exact: true})).toBeVisible()
+  await capture('first-start-empty', 'An empty NoteBase offers the first steps')
+  await page.locator('.activity-rail').getByRole('button', {name: 'Einstellungen', exact: true}).click()
+  await expect(settings.getByRole('heading', {name: 'Allgemein', exact: true})).toBeVisible()
+  await page.getByRole('button', {name: 'Einstellungen schließen'}).click()
+  await page.getByRole('button', {name: 'Erste Notiz schreiben', exact: true}).click()
+  await expect(page.locator('.note-body-editor .cm-content').first()).toBeVisible()
+  await freshStart()
+  await page.unroute('**/state')
+  report.checks.firstStart = true
+}
+
 async function verifyBackup() {
   await windowSize(1280, 800)
   const folder = path.join(scratch, 'Sicherungen')
@@ -2861,12 +2908,14 @@ try {
   page.on('request', req => {
     if (req.url().startsWith('http://127.0.0.1:18781')) report.requests.push({method: req.method(), endpoint: new URL(req.url()).pathname})
   })
+  page.on('requestfailed', req => report.failedRequests.push({method: req.method(), url: req.url(), error: req.failure()?.errorText, at: Math.round(performance.now() - started)}))
   await expect(page.getByRole('menubar')).toBeVisible({timeout: 90000})
   report.checks.launchToMenubarMs = Math.round(performance.now() - started)
   await windowSize(1280, 800)
   if (!edgesOnly) await capture('launch-light', 'Start without an open NoteBase, light, 1280×800')
   if (searchCommands && !edgesOnly) await verifySearchCommandsLaunch()
   if (createDialog && !edgesOnly) await verifyCreateDialogLaunch()
+  if (firstStartView) await verifyFirstStart()
 
   const vault = await request('/notebase/create', {parentPath: scratch, name: 'UX-NoteBase'})
   vaultPath = path.resolve(vault.noteBasePath)

@@ -3332,6 +3332,11 @@ export interface components {
             parentPath: string;
             /** Name */
             name: string;
+            /**
+             * Example
+             * @default false
+             */
+            example: boolean;
         };
         /** VaultDeleteResponse */
         VaultDeleteResponse: {

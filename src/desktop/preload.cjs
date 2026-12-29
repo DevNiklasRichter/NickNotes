@@ -3,6 +3,7 @@
 contextBridge.exposeInMainWorld('nicknotes', {
   startupTheme: process.argv.find(value=>value.startsWith('--nicknotes-theme='))?.split('=')[1] || 'light',
   startupMark: (event) => ipcRenderer.send('startup:mark',event),
+  defaultNoteBaseFolder: () => ipcRenderer.invoke('app:defaultNoteBaseFolder'),
   selectDirectory: () => ipcRenderer.invoke('dialog:selectDirectory'),
   selectImportSources: (kind) => ipcRenderer.invoke('dialog:selectImportSources', kind),
   exportPdf: (payload) => ipcRenderer.invoke('note:exportPdf', payload),

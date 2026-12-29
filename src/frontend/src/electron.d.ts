@@ -48,6 +48,8 @@ declare global {
       downloadUpdate?:()=>Promise<UpdateState>
       installUpdate?:()=>Promise<UpdateState>
       onUpdateState?:(handler:(state:UpdateState)=>void)=>()=>void
+      /** The Documents folder, suggested for the first NoteBase. */
+      defaultNoteBaseFolder?: () => Promise<string>
       selectDirectory?: () => Promise<string | null>
       selectImportSources?: (kind: string) => Promise<string[]>
       getBackendUrl?: () => Promise<string>

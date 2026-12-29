@@ -24,6 +24,10 @@ Abschnitt der nächsten Version.
   geöffnete Notiz oder Task als PDF, mit Bildern, Tabellen, Kästchen und
   Seitenzahlen. Exportiert wird, was du gerade siehst, auch wenn du noch nicht
   gespeichert hast. Fehlt ein Bild, steht das im PDF und in der Statuszeile.
+- Der erste Start erklärt jetzt, was eine NoteBase ist, und bietet drei Wege an:
+  leer anfangen, Notizen importieren oder ein kleines Beispiel ansehen. Der
+  Ordner „Dokumente“ ist als Speicherort schon vorgeschlagen, und eine leere
+  NoteBase zeigt Knöpfe für die ersten Schritte.
 - **NoteBase sichern**: „Datei → NoteBase sichern …“ speichert die ganze
   NoteBase als ZIP-Datei in einen Ordner deiner Wahl. Unter Einstellungen →
   Allgemein lässt sich das wöchentlich automatisch erledigen; die letzten 8
@@ -54,6 +58,8 @@ Abschnitt der nächsten Version.
 
 ### Behoben
 
+- Ein kurzer Verbindungsabbruch zum lokalen Dienst zeigt beim Laden nicht mehr
+  sofort eine Fehlermeldung. NickNotes versucht es erst noch einmal.
 - Tabellen behalten beim Speichern ihre Spaltenausrichtung und Schreibweise,
   solange du sie nicht bearbeitest.
 - Wenn du eine Notiz mit Tabelle bearbeitest, bleiben Zeichen wie `\*` oder

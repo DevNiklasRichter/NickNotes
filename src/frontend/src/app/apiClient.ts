@@ -21,6 +21,17 @@ export class ApiError extends Error {
   }
   toString(): string { return this.message }
 }
+/** Reading again is harmless, so a single dropped connection stays invisible. Writes are never repeated. */
+async function fetchOnceMore(url: string, init: RequestInit): Promise<Response> {
+  try {
+    return await fetch(url, init)
+  } catch (error) {
+    if (!(error instanceof TypeError) || (init.method ?? 'GET').toUpperCase() !== 'GET') throw error
+    await new Promise((resolve) => setTimeout(resolve, 250))
+    init.signal?.throwIfAborted()
+    return fetch(url, init)
+  }
+}
 export async function authenticatedFetch(url: string, init: RequestInit = {}): Promise<Response> {
   const started = epoch
   token ??= window.nicknotes?.getBackendToken?.() ?? Promise.resolve('')
@@ -36,7 +47,7 @@ export async function authenticatedFetch(url: string, init: RequestInit = {}): P
   try {
     let response: Response
     try {
-      response = await fetch(url, { ...init, headers, signal })
+      response = await fetchOnceMore(url, { ...init, headers, signal })
     } catch (error) {
       // fetch reports an unreachable service only as "TypeError: Failed to fetch"; aborts and timeouts keep their own errors.
       if (error instanceof TypeError) throw new ApiError('Der lokale NickNotes-Dienst ist gerade nicht erreichbar. Er startet möglicherweise noch – bitte gleich noch einmal versuchen.', 'service.unreachable', 0)
