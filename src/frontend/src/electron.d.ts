@@ -51,6 +51,7 @@ declare global {
       windowAction?: (action:'close'|'fullscreen'|'show') => Promise<void>
       editText?: (action:'undo'|'redo'|'cut'|'copy'|'paste'|'selectAll') => Promise<void>
       openExternalUrl?: (url: string) => Promise<{ ok: boolean; code?: string; message?: string }>
+      showMediaFile?: (source: string) => Promise<{ ok: boolean; code?: string; message?: string }>
       openPathInFileExplorer?: (path: string) => Promise<{ ok: boolean; code?: string; message?: string }>
       setWindowTheme?: (theme: 'light' | 'dark') => Promise<{ ok: boolean }>
       setUnsavedChanges?: (hasUnsavedChanges: boolean) => void
