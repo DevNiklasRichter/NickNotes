@@ -11,6 +11,14 @@ Abschnitt der nächsten Version.
 
 ## [Unreleased]
 
+### Neu
+
+- NickNotes wird zusätzlich als Paket für den Microsoft Store gebaut. Diese
+  Fassung bekommt Updates über den Store. Der Schalter „Im Hintergrund
+  erreichbar“ nutzt dort den Windows-Autostart der App. Hast du ihn in Windows
+  unter Einstellungen → Apps → Autostart abgeschaltet, sagt dir NickNotes das und
+  zeigt, wo du ihn wieder einschaltest.
+
 ### Verbessert
 
 - Die installierte App lässt sich nicht mehr mit Debug-Schaltern wie

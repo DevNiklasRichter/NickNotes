@@ -3,7 +3,9 @@
 `--service` runs the per-user NickNotes service: it announces port, token and version in
 `service.json` (user profile) so the app and the login autostart share one process.
 `--owner-pid` ties the service to the app when it should not outlive it.
-Without `--service` the server runs in the foreground for development and scripts.
+Without `--service` the server runs in the foreground for development and scripts. The frozen
+build started without any argument is the MSIX startup task (it cannot pass arguments) and
+therefore also runs as the service.
 """
 from __future__ import annotations
 
@@ -50,7 +52,7 @@ def _redirect_output(log_path: Path) -> None:
 def main() -> None:
     from .nicknotes_backend.local_data import user_data_path
     from .nicknotes_backend.file_io import atomic_write_text
-    service = '--service' in sys.argv
+    service = '--service' in sys.argv or (getattr(sys, 'frozen', False) and len(sys.argv) == 1)
     port = int(os.environ.get("NICKNOTES_PORT", "8765"))
     info_path = user_data_path() / 'service.json'
     if service:

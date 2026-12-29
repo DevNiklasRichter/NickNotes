@@ -17,6 +17,10 @@ test('unsigned candidates do not import, check, download or install updates',asy
   service.start();await service.check();await service.download();await service.install()
   assert.deepEqual(calls,{loads:0,checks:0,downloads:0,installs:0});assert.equal(service.getState().phase,'disabled')
 })
+test('the Store package names the Store as its update channel',()=>{
+  const service=createUpdateService({version:'2.1.0',enabled:false,loadUpdater:async()=>assert.fail('no updater'),notify:()=>{},disabledMessage:'Updates kommen über den Microsoft Store.'})
+  assert.equal(service.getState().message,'Updates kommen über den Microsoft Store.');service.dispose()
+})
 test('checking never downloads or installs; each action requires its preceding state',async t=>{
   const {service,calls,updater,states}=setup(t)
   await service.download();await service.install();assert.equal(calls.loads,0)
