@@ -1,6 +1,6 @@
 import { EditorState } from '@codemirror/state'
 import { describe, expect, it } from 'vitest'
-import { todoMarkerCleanupFilter, todoNewlineAfterMetadata } from './markdownLivePreview'
+import { serializeMarkdownTable, splitMarkdownTableRow, todoMarkerCleanupFilter, todoNewlineAfterMetadata } from './markdownLivePreview'
 
 const META = '<!-- nn:todo created=2026-01-01T10:00:00+01:00 --> ^abc123'
 const LINE = `- [ ] Aufgabe ${META}`
@@ -48,5 +48,14 @@ describe('todoNewlineAfterMetadata', () => {
   it('laesst Zeilenumbrueche mitten im Text unveraendert', () => {
     const next = state.update({ changes: { from: 6, insert: '\n' }, userEvent: 'input' })
     expect(next.state.doc.toString()).toBe(`- [ ] \nAufgabe ${META}`)
+  })
+})
+
+describe('Tabellenzellen', () => {
+  it('behalten beim Zurueckschreiben ihre Schutz-Backslashes', () => {
+    const row = String.raw`| a\|b \*c\* \[\[d]] | C:\Users\\x |`
+    const cells = splitMarkdownTableRow(row)
+    expect(cells).toEqual([String.raw`a|b \*c\* \[\[d]]`, String.raw`C:\Users\\x`])
+    expect(serializeMarkdownTable(cells, []).split('\n')[0]).toBe(row)
   })
 })

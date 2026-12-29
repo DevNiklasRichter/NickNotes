@@ -17,8 +17,19 @@ Abschnitt der nächsten Version.
   importieren (z. B. Exporte aus Joplin, Bear oder Typora). Links zwischen
   Notizen, Tags, Bilder, Anhänge und To-dos werden übernommen; dein Ordner wird
   nur gelesen, und ein zweiter Import legt nichts doppelt an.
+- Du kannst jetzt aus Notion umziehen: Exportiere deinen Workspace als HTML und
+  wähle die ZIP-Datei unter Einstellungen → Import. Seiten samt Unterseiten,
+  Links, Bilder, Anhänge, Tabellen und Eigenschaften werden übernommen;
+  Auswahlfelder werden auf Wunsch zu Tags.
 - Ein Klick auf einen Anhang (z. B. eine PDF) in einer Notiz zeigt die Datei im
   Windows-Explorer.
+
+### Behoben
+
+- Wenn du eine Notiz mit Tabelle bearbeitest, bleiben Zeichen wie `\*` oder
+  `\[` in den Zellen erhalten. Vorher ging der Backslash verloren, und aus
+  Text konnte eine Formatierung oder ein Link werden. Im Fließtext sind diese
+  Schutz-Backslashes jetzt ausgeblendet.
 
 ## [2.1.0-rc.9] - 2026-12-29
 

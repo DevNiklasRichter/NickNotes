@@ -429,3 +429,5 @@
   color: var(--error-text);
   font-size: var(--font-caption);
 }
+.import-option {display: flex; align-items: center; gap: 0.5rem; font-size: var(--font-label);}
+.import-option input {width: auto; margin: 0;}
