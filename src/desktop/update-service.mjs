@@ -8,8 +8,8 @@ export function releaseNotesText(notes) {
 }
 
 /** Public stable releases only; no network/download/installation without the corresponding action. */
-export function createUpdateService({version,enabled,loadUpdater,notify,prepareInstall}) {
-  let state={phase:enabled?'idle':'disabled',currentVersion:version,message:enabled?'Noch nicht nach Updates gesucht.':'Updates sind in dieser unsignierten Testversion deaktiviert.'}
+export function createUpdateService({version,enabled,loadUpdater,notify,prepareInstall,disabledMessage='Updates sind in dieser unsignierten Testversion deaktiviert.'}) {
+  let state={phase:enabled?'idle':'disabled',currentVersion:version,message:enabled?'Noch nicht nach Updates gesucht.':disabledMessage}
   let updaterPromise,semver,operation=false,disposed=false,checkTimer,interval
   const publish=patch=>{state={...state,...patch};if(!disposed)notify({...state});return {...state}}
   const fail=error=>publish({phase:'error',message:'Update nicht abgeschlossen. Bitte erneut versuchen oder den Installer von GitHub verwenden. '+String(error.message??error)})

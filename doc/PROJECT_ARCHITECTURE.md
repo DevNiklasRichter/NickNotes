@@ -47,7 +47,17 @@ MCP, beim ersten Anlegen einer Freigabe eingeschaltet): Autostart
 per `HKCU\…\Run` („NickNotes Dienst“), der Dienst laeuft nach dem Schliessen der
 App weiter. Ist er aus, setzt die App ihre PID als Besitzer (`/service/owner`);
 der Dienst endet dann mit ihr. Installer und Updater beenden den Dienst vor dem
-Ersetzen der Dateien; die Deinstallation entfernt den Autostart.
+Ersetzen der Dateien; die Deinstallation entfernt den Autostart. Im Store-Paket
+(MSIX, `process.windowsStore`) ersetzt die im Manifest deklarierte Startaufgabe
+`NickNotesService` (`build/appx-extensions.xml`, standardmaessig aus) den
+Registry-Eintrag. MSIX kann keine Argumente uebergeben; das gepackte Backend ohne
+Argumente laeuft deshalb als Dienst. Die Aufgabe sehen nur Prozesse mit
+Paketidentitaet; von der App gestartete Programme ausserhalb des Paketordners
+(etwa Windows PowerShell) verlieren sie. Die App ruft deshalb das gepackte
+Backend mit `--startup-task state|enable|disable` auf (`src/desktop/startup-task.mjs`
+→ `src/backend/startup_task.py`, WinRT `StartupTask` ueber ctypes); das Ergebnis
+kommt als Exit-Code. Hat der Benutzer die Aufgabe in Windows abgeschaltet, kann
+nur er sie dort wieder einschalten.
 
 | Modul (`src/backend`) | Zustaendigkeit |
 | --- | --- |
@@ -58,6 +68,7 @@ Ersetzen der Dateien; die Deinstallation entfernt den Autostart.
 | `use_cases.py` | Mehrschrittige Ablaeufe: Oeffnen, Speichern, Umbenennen, Verschieben, Fokus, Import. |
 | `session.py` | `RuntimeState`, `VaultSession`, `SessionRegistry`, Operationssperre, Sessiongeneration, `@coordinated`, `ProgressTracker`. |
 | `server.py`, `service_control.py` | Dienstmodus, `service.json`, Besitzer-Watchdog, geordnetes Beenden. |
+| `startup_task.py` | Startaufgabe des Store-Pakets lesen und schalten (kurzer Hilfsaufruf, kein Server). |
 | `commands.py`, `contracts.py`, `errors.py` | Eingaben, Antworten, Domain-Fehler. |
 | `nicknotes_backend/vault.py` | Fachlogik auf Dateien: Notizen, Tasks, Tags, Medien, Link-Rewrite, Migration. |
 | `nicknotes_backend/indexer.py` | SQLite-Projektion und Volltextsuche. |
@@ -75,7 +86,15 @@ geprueft. Als Origin gilt im Paket nur `nicknotes://app`, der Vite-Dev-Server
 (`localhost:5173`) nur in der Entwicklung (`security.allowed_origins`, eine Liste fuer
 CORS und Origin-Pruefung, nicht per Umgebungsvariable erweiterbar). NoteBase-Namen
 folgen beim Anlegen und Umbenennen denselben Windows-Ordnerregeln. Electron verwendet Context Isolation, Sandbox, CSP und `nicknotes://app`;
-IPC akzeptiert nur den App-Hauptframe. Fremde Prozesse auf belegten Ports werden
+IPC akzeptiert nur den App-Hauptframe. Die Electron-Fuses des Pakets
+(`electronFuses` in `electron-builder.yml`, geprueft von `verify:package` ueber
+`scripts/electron-fuses.mjs`) schalten `ELECTRON_RUN_AS_NODE`, `NODE_OPTIONS` und
+`--inspect` ab, laden die App nur aus `app.asar` und pruefen dessen Integritaet.
+Der Paket-Smoke-Test faehrt eine Kopie der EXE mit wieder erlaubtem Inspector
+(Playwright braucht ihn) und loescht sie danach. Der Chromium-Schalter
+`--remote-debugging-port` ist keine Fuse und bleibt fuer den Smoke-Test offen; er
+gibt Zugriff auf den Renderer, also nur dem, der als derselbe Windows-Benutzer
+ohnehin Programme starten kann. Fremde Prozesse auf belegten Ports werden
 nicht beendet. Ohne Hintergrundbetrieb beendet der Besitzer-Watchdog den Dienst mit der App.
 
 **MCP.** Eine Freigabe gilt genau fuer eine NoteBase und besitzt getrenntes
@@ -451,12 +470,18 @@ Release-Text der angebotenen Version vor dem Download.
   Python 3.13, FastAPI/Uvicorn, SQLite FTS5, offizielles MCP-Python-SDK.
 - `npm ci`, `.venv/Scripts/python -m pip install -r requirements-dev.txt`.
 - `npm run dev`; Pruefung: `npm run check`, `contracts:check`, `icons:check`.
-- `npm run package:win`: PyInstaller onedir + Electron/NSIS x64, offline, pro
-  Benutzer. Auf dem Zielgeraet sind Node/Python nicht erforderlich. Profil
-  standardmaessig `%APPDATA%/NickNotes`, NoteBase separat gewaehlt.
+- `npm run package:win`: PyInstaller onedir + Electron x64, offline, pro
+  Benutzer, als NSIS-Installer und als MSIX fuer den Microsoft Store. Auf dem
+  Zielgeraet sind Node/Python nicht erforderlich. Profil standardmaessig
+  `%APPDATA%/NickNotes`, NoteBase separat gewaehlt. Im MSIX legt Windows neue
+  Dateien unter `%APPDATA%`/`%LOCALAPPDATA%` im Paketordner ab und entfernt sie
+  bei der Deinstallation; schon vorhandene Dateien (etwa aus einer frueheren
+  NSIS-Installation) liest und aendert das Paket an Ort und Stelle. Die NoteBase
+  bleibt in jedem Fall. Das Store-Paket aktualisiert
+  sich nur ueber den Store, der eigene Updater ist dort aus.
 - `stage:app` nimmt nur die expliziten Desktop-Abhaengigkeiten `electron-updater`,
-  `semver`, `yaml` auf. `verify:package`, `smoke:desktop`, `release:checksums`
-  pruefen den Kandidaten.
+  `semver`, `yaml` auf. `verify:package`, `verify:msix`, `smoke:desktop`,
+  `release:checksums` pruefen den Kandidaten.
 - Windows-CI trennt Aenderungsauswahl, Qualitaetspruefung und Paketbau; Actions
   sind auf Commits gepinnt. Stabile Tags auf `main` erzeugen einen leeren
   Release-Entwurf. Signierung erfolgt ausschliesslich auf dem Release-Laptop des
