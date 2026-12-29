@@ -405,7 +405,8 @@ class HtmlConverter:
     def quote(blocks: list[Block], prefix: str = "") -> list[Block]:
         text = join_blocks(blocks)
         text = f"{prefix}{text}" if prefix else text
-        return [Block("quote", "\n".join(f"> {line}" if line else ">" for line in text.split("\n")))] if text else []
+        # Not "quote": join_blocks would merge two neighbouring quotes into one.
+        return [Block("blockquote", "\n".join(f"> {line}" if line else ">" for line in text.split("\n")))] if text else []
 
     def _list(self, node: Node) -> list[Block]:
         lines: list[str] = []

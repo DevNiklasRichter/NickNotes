@@ -184,7 +184,7 @@ class NotionImportTests(unittest.TestCase):
         self.assertEqual(datetime.fromisoformat(meta["updated_at"]).replace(tzinfo=None), datetime(2024, 3, 7, 9, 0))
         self.assertEqual(
             {key: meta[key] for key in meta if key.startswith("notion_")},
-            {"notion_Status": "Offen", "notion_Wichtig": False, "notion_Anzahl": 3, "notion_Fällig": "@03/04/2024", "notion_Zeitraum": "2024-05-02 - 2024-05-04", "notion_id": "fremd"},
+            {"notion_Status": "Offen", "notion_Wichtig": False, "notion_Anzahl": 3, "notion_Fällig": "03/04/2024", "notion_Zeitraum": "2024-05-02 - 2024-05-04", "notion_id": "fremd"},
         )
         self.assertEqual(result["importedNotes"], 2)
         indexer = VaultIndexer(self.vault.db_path)
@@ -199,6 +199,31 @@ class NotionImportTests(unittest.TestCase):
         meta, _body = self.note("A")
         self.assertEqual(meta["tags"], [])
         self.assertEqual(meta["notion_Ort"], "Büro")
+
+    def test_values_without_a_tag_and_full_addresses_are_kept(self) -> None:
+        properties = (
+            prop("multi_select", "Tags", select("Rot", "日本"))
+            + prop("select", "Land", select("日本"))
+            + prop("url", "Quelle", '<a href="https://example.org/a_b?c=1">example.org</a>')
+        )
+        self.export({f"A {HOME}.html": page(HOME, "A", "", properties)})
+        self.assertEqual(self.preview()["tags"], 1)
+        self.run_import()
+        meta, _body = self.note("A")
+        self.assertEqual(meta["tags"], ["topic:rot"])
+        self.assertEqual(
+            {key: meta[key] for key in meta if key.startswith("notion_")},
+            {"notion_Tags": ["日本"], "notion_Land": "日本", "notion_Quelle": "https://example.org/a_b?c=1"},
+        )
+
+    def test_neighbouring_quotes_stay_apart_and_the_contents_list_is_left_out(self) -> None:
+        body = (
+            '<nav class="block-color-gray table_of_contents"><div class="table_of_contents-item"><a href="#x">Kapitel</a></div></nav>'
+            '<h1>Kapitel</h1><blockquote>Zitat</blockquote><figure class="callout"><div>Hinweis</div></figure>'
+        )
+        self.export({f"A {HOME}.html": page(HOME, "A", body)})
+        self.run_import()
+        self.assertEqual(self.body("A"), "# Kapitel\n\n> Zitat\n\n> Hinweis")
 
     def test_options_are_validated_per_kind(self) -> None:
         for kind, options in (("notion", {"unbekannt": 1}), ("markdown", {"tagsFromSelects": False}), ("onenote", {"x": 1})):

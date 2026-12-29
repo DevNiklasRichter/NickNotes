@@ -210,7 +210,8 @@ werden gemeinsam gelesen, der Ordner `Export-...` und `index.html` entfallen.
 Ordner heissen wie die Titel der Elternseiten, IDs stehen nie in Pfaden.
 Auswahlfelder werden Tags (Gruppe = Feldname, Feld `Tags` = `topic`; per
 `tagsFromSelects` abschaltbar), Erstellt/Geaendert die Zeitstempel, Relationen
-und Dateien ein Abschnitt `## Verknüpfungen`, uebrige Felder `notion_<Name>`.
+und Dateien ein Abschnitt `## Verknüpfungen`, uebrige Felder `notion_<Name>`,
+ebenso Auswahlwerte, aus denen sich kein Tag bilden laesst.
 Daten werden nur umgeschrieben, wenn sie eindeutig lesbar sind. Es entstehen
 keine Tasks. Der Export als Markdown & CSV wird schon in der Vorschau abgelehnt
 (`import.notion.markdown_export`).

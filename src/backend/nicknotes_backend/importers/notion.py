@@ -303,8 +303,12 @@ class NotionReader:
                 values = [item for item in values if item]
                 if self.tags_from_selects:
                     group = "topic" if name.casefold() == "tags" else name
+                    kept = [item for item in values if not (tag_token(group) and tag_token(item))]
                     for item in values:
-                        converted.tags[(group, item)] = (group, item, item)
+                        if item not in kept:
+                            converted.tags[(group, item)] = (group, item, item)
+                    if kept:  # no tag possible, e.g. for Japanese text: the value must not get lost
+                        _add_extra(converted.extra, name, kept if kind == "multi_select" else kept[0])
                 elif values:
                     _add_extra(converted.extra, name, values if kind == "multi_select" else values[0])
                 continue
@@ -316,6 +320,10 @@ class NotionReader:
                     continue
             if not text:
                 continue
+            if kind == "url":  # the visible text may be shortened
+                anchor = value.find("a")
+                href = anchor.attrs.get("href", "").strip() if anchor is not None else ""
+                text = href if href.lower().startswith(("http://", "https://")) else text
             if kind == "number" and re.fullmatch(r"-?\d{1,15}(\.\d{1,10})?", text):
                 _add_extra(converted.extra, name, float(text) if "." in text else int(text))
             elif kind in {"date", "created_time", "last_edited_time"}:
@@ -335,6 +343,8 @@ class _NotionHooks(HtmlHooks):
 
     def skip(self, node: Node) -> bool:
         classes = node.classes
+        if "table_of_contents" in classes:  # only repeats the headings
+            return True
         if node.tag in {"span", "img"} and ("icon" in classes or "user-icon" in classes):
             return True
         return "checkbox" in classes and node.parent is not None and node.parent.tag == "li"
@@ -506,7 +516,7 @@ def _date_text(text: str) -> str:
     """ISO for a readable date or range, else the original text."""
     values = [_parse_date(part) for part in text.split("→")]
     if not all(values):
-        return text
+        return text.lstrip("@")
     return " - ".join(
         value.isoformat(timespec="minutes") if isinstance(value, datetime) else value.isoformat() for value in values
     )
