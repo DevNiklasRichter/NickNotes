@@ -56,11 +56,12 @@ function New-Pen($hex, $width, $cap) {
   $pen
 }
 
-$images = @()
-foreach ($size in @(16,32,48,64,128,256)) {
-  $bitmap = [Drawing.Bitmap]::new($size,$size)
+# Renders the icon at $size pixels centered on a transparent $width x $height canvas and returns PNG bytes.
+function Get-IconPng([int]$width, [int]$height, [int]$size) {
+  $bitmap = [Drawing.Bitmap]::new($width,$height)
   $graphics = [Drawing.Graphics]::FromImage($bitmap)
   $graphics.SmoothingMode = [Drawing.Drawing2D.SmoothingMode]::AntiAlias
+  $graphics.TranslateTransform(($width-$size)/2.0,($height-$size)/2.0)
   $graphics.ScaleTransform($size/256.0,$size/256.0)
   $round = [Drawing.Drawing2D.LineCap]::Round
   $pens = @((New-Pen $inkHex $strokeWidth $round), (New-Pen $inkHex $letterWidth $round), (New-Pen $mutedHex $hintWidth $round))
@@ -71,10 +72,23 @@ foreach ($size in @(16,32,48,64,128,256)) {
   $graphics.DrawPath($pens[2], $hintShape.Path)
   $memory = [IO.MemoryStream]::new()
   $bitmap.Save($memory,[Drawing.Imaging.ImageFormat]::Png)
-  $images += ,@($size,$memory.ToArray())
-  if ($size -eq 256) { [IO.File]::WriteAllBytes((Join-Path $outputDirectory 'icon.png'),$memory.ToArray()) }
+  $bytes = $memory.ToArray()
   $memory.Dispose(); $pens | ForEach-Object { $_.Dispose() }; $graphics.Dispose(); $bitmap.Dispose()
+  ,$bytes
 }
+
+$images = @()
+foreach ($size in @(16,32,48,64,128,256)) {
+  $png = Get-IconPng $size $size $size
+  $images += ,@($size,$png)
+  if ($size -eq 256) { [IO.File]::WriteAllBytes((Join-Path $outputDirectory 'icon.png'),$png) }
+}
+
+# Tiles for the MSIX/Store package (electron-builder reads build/appx); padding follows the Windows tile guidance.
+$appxDirectory = Join-Path $outputDirectory 'appx'
+New-Item -ItemType Directory -Path $appxDirectory -Force | Out-Null
+$tiles = @(@('StoreLogo.png',50,50,50), @('Square44x44Logo.png',44,44,44), @('Square150x150Logo.png',150,150,100), @('Wide310x150Logo.png',310,150,100))
+foreach ($tile in $tiles) { [IO.File]::WriteAllBytes((Join-Path $appxDirectory $tile[0]), (Get-IconPng $tile[1] $tile[2] $tile[3])) }
 $stream = [IO.File]::Create((Join-Path $outputDirectory 'icon.ico'))
 $writer = [IO.BinaryWriter]::new($stream)
 $writer.Write([uint16]0); $writer.Write([uint16]1); $writer.Write([uint16]$images.Count)

@@ -1,0 +1,4 @@
+        <!-- Background service at login. MSIX ignores registry Run entries; the app switches this task on or off. -->
+        <desktop:Extension Category="windows.startupTask" Executable="app\resources\backend\nicknotes-backend.exe" EntryPoint="Windows.FullTrustApplication">
+          <desktop:StartupTask TaskId="NickNotesService" Enabled="false" DisplayName="NickNotes Dienst" />
+        </desktop:Extension>

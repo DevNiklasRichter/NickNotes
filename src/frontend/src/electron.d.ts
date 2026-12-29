@@ -3,7 +3,7 @@
 import type {UpdateState} from './app/updateTypes'
 
 /** Login autostart of the local service; only the installed Windows app offers it. */
-type BackgroundService = {available:boolean; enabled:boolean}
+type BackgroundService = {available:boolean; enabled:boolean; blocked?:'user'|'policy'|null}
 
 /** Device-local desktop integration: global capture shortcut, tray behaviour, morning overview. */
 export type DesktopSettings = {

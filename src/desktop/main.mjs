@@ -9,6 +9,7 @@ import {createUpdateService} from './update-service.mjs'
 import {createBackendService} from './backend-service.mjs'
 import {CAPTURE_SHORTCUTS, DesktopSettingsStore, OVERVIEW_TIMES, shortcutLabel} from './desktop-settings.mjs'
 import {createQuickCaptureWindow} from './quick-capture-window.mjs'
+import {createStartupTask} from './startup-task.mjs'
 
 const __filename = fileURLToPath(import.meta.url)
 const __dirname = path.dirname(__filename)
@@ -64,7 +65,8 @@ if(app.isPackaged){
   try{releaseConfig=JSON.parse(fs.readFileSync(path.join(__dirname,'release-config.json'),'utf8'))}catch{ /* Local candidate: updates stay disabled. */ }
 }
 const updates=createUpdateService({
-  version:app.getVersion(),enabled:app.isPackaged&&process.platform==='win32'&&releaseConfig.updatesEnabled===true,
+  version:app.getVersion(),enabled:app.isPackaged&&process.platform==='win32'&&!process.windowsStore&&releaseConfig.updatesEnabled===true,
+  disabledMessage:process.windowsStore?'Updates kommen über den Microsoft Store.':undefined,
   notify:state=>{if(mainWindow&&!mainWindow.isDestroyed())mainWindow.webContents.send('updates:state',state)},
   loadUpdater:async()=>{
     const [{default:module},{parse},{verifyInstallerSignature}]=await Promise.all([import('electron-updater'),import('yaml'),import('./verify-installer.mjs')])
@@ -289,13 +291,18 @@ const LOGIN_ITEM_NAME='NickNotes Dienst'
 const loginItem=()=>({path:path.join(process.resourcesPath,'backend',PACKAGED_BACKEND),args:['--service'],name:LOGIN_ITEM_NAME})
 // getLoginItemSettings kennt (anders als set) keine eigene Registry-Bezeichnung und wuerde den Eintrag unter dem
 // Standardnamen suchen; deshalb den Eintrag selbst ueber launchItems finden.
-const backgroundEnabled=()=>app.isPackaged&&process.platform==='win32'&&app.getLoginItemSettings(loginItem()).launchItems.some(item=>item.name===LOGIN_ITEM_NAME&&item.enabled)
-const backgroundState=()=>({available:app.isPackaged&&process.platform==='win32',enabled:backgroundEnabled()})
+// The Store package (MSIX) uses its declared startup task instead; its state is read asynchronously and cached.
+const startupTask=process.windowsStore?createStartupTask({executable:path.join(process.resourcesPath,'backend',PACKAGED_BACKEND)}):null
+let startupTaskEnabled=false
+const backgroundEnabled=()=>startupTask?startupTaskEnabled:app.isPackaged&&process.platform==='win32'&&app.getLoginItemSettings(loginItem()).launchItems.some(item=>item.name===LOGIN_ITEM_NAME&&item.enabled)
+const storeBackgroundState=state=>{startupTaskEnabled=state.enabled;return {available:true,enabled:state.enabled,blocked:state.blocked}}
+const backgroundState=async()=>startupTask?storeBackgroundState(await startupTask.state()):{available:app.isPackaged&&process.platform==='win32',enabled:backgroundEnabled()}
 
 async function startBackend() {
   startupMark('backend-spawn-start')
   const info=await backendService.ensure(backgroundEnabled()?null:process.pid)
   API_TOKEN=info.token;backendAttached=true
+  if(startupTask)void backgroundState().then(state=>state.enabled&&backendService.setOwner(null)).catch(error=>console.warn('Autostart-Zustand nicht lesbar:',error.message))
 }
 
 async function stopBackend({force=false}={}) {
@@ -444,7 +451,13 @@ app.whenReady().then(async () => {
   handle('backend:status', () => backendStatus)
   handle('service:background', () => backgroundState())
   handle('service:set-background', async (_event, enabled) => {
-    if(!backgroundState().available)throw new Error('Nur in der installierten App unter Windows verfügbar.')
+    if(startupTask){
+      const state=storeBackgroundState(await (enabled?startupTask.enable():startupTask.disable()))
+      if(enabled&&!state.enabled)throw new Error('Windows lässt den Autostart nicht zu. Bitte unter Einstellungen → Apps → Autostart „NickNotes Dienst“ einschalten.')
+      await backendService.setOwner(state.enabled?null:process.pid)
+      return state
+    }
+    if(!(await backgroundState()).available)throw new Error('Nur in der installierten App unter Windows verfügbar.')
     app.setLoginItemSettings({...loginItem(),openAtLogin:Boolean(enabled)})
     await backendService.setOwner(enabled?null:process.pid)
     return backgroundState()
