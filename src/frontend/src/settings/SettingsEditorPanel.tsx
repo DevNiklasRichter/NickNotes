@@ -56,7 +56,7 @@ const SETTINGS_SECTIONS: Array<{
         id: 'general',
         title: 'Allgemein',
         eyebrow: 'Basis',
-        description: 'Schnellerfassung von überall, Benachrichtigungen und Verhalten beim Schließen.',
+        description: 'Schnellerfassung von überall, Benachrichtigungen, Verhalten beim Schließen und Sicherungen.',
         icon: 'Settings',
     },
     {

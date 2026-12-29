@@ -102,6 +102,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/notebase/backup": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Backup Notebase */
+        post: operations["backup_notebase_notebase_backup_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/notebase/reindex": {
         parameters: {
             query?: never;
@@ -1972,6 +1989,43 @@ export interface components {
         } & {
             [key: string]: unknown;
         };
+        /** NoteBaseBackupRequest */
+        NoteBaseBackupRequest: {
+            /** Folder */
+            folder: string;
+            /**
+             * Automatic
+             * @default false
+             */
+            automatic: boolean;
+        };
+        /** NoteBaseBackupResponse */
+        NoteBaseBackupResponse: {
+            /**
+             * Created
+             * @default false
+             */
+            created: boolean;
+            /**
+             * Path
+             * @default
+             */
+            path: string;
+            /**
+             * Files
+             * @default 0
+             */
+            files: number;
+            /**
+             * Size
+             * @default 0
+             */
+            size: number;
+            /** Skipped */
+            skipped: string[];
+        } & {
+            [key: string]: unknown;
+        };
         /** NoteBaseDeleteRequest */
         NoteBaseDeleteRequest: {
             /**
@@ -3656,6 +3710,39 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["VaultOpenResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    backup_notebase_notebase_backup_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["NoteBaseBackupRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["NoteBaseBackupResponse"];
                 };
             };
             /** @description Validation Error */

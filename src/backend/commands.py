@@ -22,6 +22,11 @@ class NoteBaseDeleteRequest(BaseModel):
     path: str | None = None
 
 
+class NoteBaseBackupRequest(BaseModel):
+    folder: str
+    automatic: bool = False
+
+
 class CapturePreviewRequest(BaseModel):
     text: str
 

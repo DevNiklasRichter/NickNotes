@@ -21,6 +21,7 @@ CONTRACT_SYNC_MODEL_MAP: dict[str, str] = {
     "BackendChangeEvent": "BackendChangeEvent",
     "VaultOpenResponse": "VaultOpenResponse",
     "ReindexResponse": "ReindexResponse",
+    "NoteBaseBackupResponse": "NoteBaseBackupResponse",
     "NoteBaseOpenStartResponse": "NoteBaseOpenStartResponse",
     "OperationStatusResponse": "OperationStatusResponse",
     "VaultDeleteResponse": "VaultDeleteResponse",
@@ -122,6 +123,14 @@ class ReindexResponse(_ContractModel):
     counts: VaultCounts = Field(default_factory=VaultCounts)
     tagGroups: list[dict[str, Any]] = Field(default_factory=list)
     graphStatus: dict[str, Any] = Field(default_factory=dict)
+
+
+class NoteBaseBackupResponse(_ContractModel):
+    created: bool = False
+    path: str = ""
+    files: int = 0
+    size: int = 0
+    skipped: list[str] = Field(default_factory=list)
 
 
 class NoteBaseOpenStartResponse(_ContractModel):

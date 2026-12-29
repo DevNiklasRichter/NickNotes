@@ -527,6 +527,19 @@ Speicherort ab und druckt die Seite in einem verborgenen Fenster ohne JavaScript
 Preload und Netzwerk (eigene fluechtige Session, CSP `default-src 'none'`). Der
 Renderer kann keinen Zielpfad vorgeben. Pruefung: `ux:baseline -- --pdf`.
 
+**Sicherung.** `POST /notebase/backup` (`backup.py`) schreibt die geoeffnete NoteBase
+samt `.system` und `.media` als ZIP nach `<Ordner>/<NoteBase>-<Hash>/`; Verknuepfungen
+werden nicht verfolgt, Projektionen und Journale im Geraeteprofil gehoeren nicht dazu.
+Unter der Operationssperre werden nur `.md` und `.json` gelesen, Bilder und Anhaenge
+danach. Verschwindet dabei eine Datei, laeuft die Sicherung einmal vollstaendig unter
+der Sperre. Erst ein geprueftes Archiv bekommt seinen endgueltigen Namen; nicht
+lesbare Dateien nennt die Antwort (`skipped`). Ein Ziel in der NoteBase wird
+abgelehnt. Ordner und Schalter (`backupFolder`, `weeklyBackup`) stehen in
+`desktop-settings.json`. Die Oberflaeche (`app/backup.ts`) fragt stuendlich an, der
+Dienst entscheidet anhand der Dateinamen, ob nach 7 Tagen eine faellig ist, und
+behaelt die 8 neuesten automatischen; von Hand erstellte loescht er nie. Zurueck
+kommt eine Sicherung durch Entpacken und Oeffnen. Pruefung: `ux:baseline -- --backup`.
+
 `update-service.mjs` koordiniert ausschliesslich veroeffentlichte stabile
 Updates im Hauptprozess. Download und Installation sind getrennte
 Benutzeraktionen; vor der Installation wird ueber den Close-Guard gespeichert.

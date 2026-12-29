@@ -54,7 +54,9 @@ Vorlage …“. „Datei → Als Vorlage speichern …“ speichert die aktive N
 und fragt vor dem Ersetzen einer gleichnamigen Vorlage. Beide Befehle haben kein
 eigenes Kuerzel und stehen auch in der App-Befehlssuche (Strg+P). Das gilt auch fuer
 „Datei → Als PDF exportieren …“: Exportiert wird die aktive Notiz samt
-ungespeicherter Aenderungen, ohne sie zu speichern. Die Explorer-Icons behalten ihren
+ungespeicherter Aenderungen, ohne sie zu speichern. „Datei → NoteBase sichern …“
+speichert dagegen zuerst alle offenen Aenderungen; bleibt dabei ein Konflikt offen,
+entsteht keine Sicherung. Die Explorer-Icons behalten ihren
 ausgewaehlten Ordner als Kontext. Nach Anlegen und Oeffnen wird der Editor
 fokussiert, damit unmittelbar weitergetippt werden kann.
 

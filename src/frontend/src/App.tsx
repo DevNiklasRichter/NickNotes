@@ -52,6 +52,7 @@ import { ExplorerMutationService } from './app/explorerMutationService';
 import { TagManagementService } from './app/tagManagementService';
 import { exportNotePdf } from './app/notePdfExport';
 import { useOperatorNotifications } from './app/operatorNotifications';
+import { backupNotice, requestBackup, useWeeklyBackup, type BackupNotice } from './app/backup';
 import { useTaskReminders } from './app/useTaskReminders';
 import { useTagMatchWorkflowState, type TagMatchCandidate } from './app/tagMatchWorkflowState';
 import {useMutationRefresh} from './app/useMutationRefresh';
@@ -162,6 +163,7 @@ function App() {
     const [updatesOpen,setUpdatesOpen]=useState(false);
     const [whatsNewOpen,setWhatsNewOpen]=useState(false);
     const openTabsRef = useRef<NoteTab[]>([]);
+    const backupRunningRef = useRef(false);
     const [workspaceState, dispatchWorkspace] = useReducer(workspaceReducer, undefined, createInitialWorkspaceState);
     const workspaceStateRef = useRef(workspaceState);
     const tabIdCounterRef = useRef(0);
@@ -2650,6 +2652,29 @@ function App() {
             if(!await saveTab(tab.path))return; // A conflict must leave all remaining drafts intact.
         }
     };
+    const showBackupNotice = ({text,warning}:BackupNotice) => warning?setWarnMessage(text):setMessage(text);
+    const backupNoteBase = async () => {
+        if(backupRunningRef.current)return;
+        backupRunningRef.current=true;
+        try {
+            await saveAllDocuments();
+            // A draft that could not be saved (conflict, open input) would be missing in the backup.
+            if(openTabsRef.current.some(tab=>tab.kind==='note'&&tab.dirty&&!tab.readOnly))return;
+            let folder=(await window.nicknotes?.getDesktopSettings?.())?.backupFolder;
+            if(!folder) {
+                folder=await window.nicknotes?.selectDirectory?.()??undefined;
+                if(!folder)return;
+                const result=await requestBackup(backendUrl,folder,false);
+                // Only a folder that worked is remembered.
+                await window.nicknotes?.setDesktopSettings?.({backupFolder:folder});
+                showBackupNotice(backupNotice(result));
+                return;
+            }
+            setMessage('NoteBase wird gesichert …');
+            showBackupNotice(backupNotice(await requestBackup(backendUrl,folder,false)));
+        } catch(caught) {setError(caught instanceof Error?caught.message:String(caught))}
+        finally {backupRunningRef.current=false}
+    };
     const deleteCurrentDocument = async () => {
         const tab=activeTab;
         if(!tab||tab.kind!=='note'||tab.readOnly)return;
@@ -2675,7 +2700,7 @@ function App() {
     };
     const openSearch = (initialQuery='') => setQuickOpen({initialQuery,vaultPath,epoch:connectionEpoch(),trigger:document.activeElement instanceof HTMLElement?document.activeElement:null});
     const commandHandlers:Record<CommandId,()=>unknown> = {
-        newNote:()=>createDocument('note'),newTask:()=>createDocument('task'),newFromTemplate:openTemplatePicker,saveAsTemplate,exportPdf,
+        newNote:()=>createDocument('note'),newTask:()=>createDocument('task'),newFromTemplate:openTemplatePicker,saveAsTemplate,exportPdf,backup:backupNoteBase,
         openNote:()=>vaultLoaded?openSearch():pickAndOpenVault(),commandPalette:()=>openSearch('>'),openVault:pickAndOpenVault,newVault:createVault,daily:openOrCreateTodayDaily,
         save:()=>settingsDialogOpen?saveSettings():activeTab?saveTab(activeTab.path):undefined,saveAll:saveAllDocuments,deleteNote:deleteCurrentDocument,
         closeTab:()=>activeTab?closeEditorTab(activeTab.id):undefined,settings:openSettingsDialog,
@@ -2724,6 +2749,7 @@ function App() {
     const executeCommand=useAppCommands(appCommands,setError,settingsDialogOpen);
     // Commands from outside the window, e.g. "Fokuszeit starten" in the tray menu.
     const runExternalCommand=useEffectEvent((command:string)=>{if(command==='focusTimer')void executeCommand('focusTimer')});
+    useWeeklyBackup({ backendUrl, vaultPath: vaultLoaded ? vaultPath : '', onDone: showBackupNotice, onFailed: setWarnMessage });
     useTaskReminders({
         backendUrl,
         vaultPath: vaultLoaded ? vaultPath : '',

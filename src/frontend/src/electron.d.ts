@@ -11,12 +11,15 @@ export type DesktopSettings = {
   keepInTray:boolean
   /** "HH:MM" of the morning overview of due tasks; '' is off. */
   dailyOverview:string
+  /** Absolute folder of the NoteBase backups; '' until chosen. */
+  backupFolder:string
+  weeklyBackup:boolean
   shortcutRegistered:boolean
   shortcuts:Array<{value:string;label:string}>
   overviewTimes:string[]
 }
 
-type DesktopSettingsPatch = Partial<Pick<DesktopSettings,'captureShortcut'|'keepInTray'|'dailyOverview'>>
+export type DesktopSettingsPatch = Partial<Pick<DesktopSettings,'captureShortcut'|'keepInTray'|'dailyOverview'|'backupFolder'|'weeklyBackup'>>
 
 declare global {
   interface Window {

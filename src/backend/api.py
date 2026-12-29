@@ -29,6 +29,7 @@ from .contracts import (
     GraphIndexStatusResponse,
     GraphStateResponse,
     NoteAddResponse,
+    NoteBaseBackupResponse,
     NoteBaseOpenStartResponse,
     NoteContentResponse,
     NoteSaveResponse,
@@ -73,6 +74,7 @@ from .commands import (
     FocusQuickCaptureRequest,
     FocusSessionLogRequest,
     FocusThoughtRequest,
+    NoteBaseBackupRequest,
     NoteBaseDeleteRequest,
     NoteBaseRenameRequest,
     NoteCreateRequest,
@@ -347,6 +349,11 @@ def open_notebase(req: VaultOpenRequest) -> dict[str, Any]:
 @app.post("/notebase/create", response_model=VaultOpenResponse)
 def create_notebase(req: VaultCreateRequest) -> dict[str, Any]:
     return backend_api_service.create_vault(req)
+
+
+@app.post("/notebase/backup", response_model=NoteBaseBackupResponse)
+def backup_notebase(req: NoteBaseBackupRequest) -> dict[str, Any]:
+    return backend_api_service.backup_notebase(req)
 
 
 @app.post("/notebase/reindex", response_model=ReindexResponse)

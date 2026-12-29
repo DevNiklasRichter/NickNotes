@@ -9,7 +9,7 @@ export const CAPTURE_SHORTCUTS = Object.freeze([
 ])
 /** Times offered for the morning overview of due tasks; '' means off. */
 export const OVERVIEW_TIMES = Object.freeze(['06:00','06:30','07:00','07:30','08:00','08:30','09:00','09:30','10:00'])
-export const DEFAULT_DESKTOP_SETTINGS = Object.freeze({captureShortcut:CAPTURE_SHORTCUTS[0].value,keepInTray:false,dailyOverview:''})
+export const DEFAULT_DESKTOP_SETTINGS = Object.freeze({captureShortcut:CAPTURE_SHORTCUTS[0].value,keepInTray:false,dailyOverview:'',backupFolder:'',weeklyBackup:false})
 
 export function shortcutLabel(value){
   return CAPTURE_SHORTCUTS.find(item=>item.value===value)?.label??''
@@ -19,10 +19,13 @@ export function shortcutLabel(value){
 export function normalizeDesktopSettings(value){
   const raw=value&&typeof value==='object'?value:{}
   const known=raw.captureShortcut===''||CAPTURE_SHORTCUTS.some(item=>item.value===raw.captureShortcut)
+  const backupFolder=typeof raw.backupFolder==='string'&&path.isAbsolute(raw.backupFolder)?raw.backupFolder:''
   return {
     captureShortcut:known?raw.captureShortcut:DEFAULT_DESKTOP_SETTINGS.captureShortcut,
     keepInTray:raw.keepInTray===true,
     dailyOverview:OVERVIEW_TIMES.includes(raw.dailyOverview)?raw.dailyOverview:'',
+    backupFolder,
+    weeklyBackup:raw.weeklyBackup===true&&backupFolder!=='',
   }
 }
 

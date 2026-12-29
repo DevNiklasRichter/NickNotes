@@ -155,6 +155,11 @@
   display: grid;
 }
 
+/* The import panel stays mounted while another section is shown. */
+.settings-block[hidden] {
+  display: none;
+}
+
 .settings-block > * + * {
   border-top: 1px solid var(--line);
 }
