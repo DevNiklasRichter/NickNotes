@@ -4,13 +4,14 @@ from __future__ import annotations
 from typing import Any
 
 from .evernote import EvernoteReader
+from .keep import KeepReader
 from .markdown import MarkdownReader
 from .model import ImportReader, ProgressCallback
 from .notion import NotionReader
 from .onenote import OneNoteReader
 from ..vault import VaultManager
 
-READERS = {reader.kind: reader for reader in (EvernoteReader, MarkdownReader, NotionReader, OneNoteReader)}
+READERS = {reader.kind: reader for reader in (EvernoteReader, KeepReader, MarkdownReader, NotionReader, OneNoteReader)}
 
 
 def create_reader(

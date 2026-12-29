@@ -149,7 +149,7 @@ werden gemeinsam projiziert. Task-Typen gelten unabhaengig vom Ordner.
 ### Import aus anderen Tools
 
 Das Paket `nicknotes_backend/importers/` trennt Lesen und Schreiben. Ein Leser je
-Quelle (`ImportReader`: `evernote.py`, `markdown.py`, `notion.py`, `onenote.py`) liefert neutrale Datensaetze
+Quelle (`ImportReader`: `evernote.py`, `keep.py`, `markdown.py`, `notion.py`, `onenote.py`) liefert neutrale Datensaetze
 und schreibt nie in die NoteBase. Er arbeitet in zwei Durchgaengen: erst alle
 Koepfe (`NoteHead`), dann Notiz fuer Notiz (`ImportedNote`). Links auf Notizen
 und Medien stehen dabei als Platzhalter mit Zufalls-Token im Text. Der eine
@@ -231,6 +231,19 @@ naechsten Notiz weiter. Zusatzfelder: `evernote_source_url`, `evernote_author`,
 `evernote_tags` (kein Tag bildbar), `evernote_created`/`evernote_updated`
 (unlesbare Zeit). Evernote legt jede Zeile in ein eigenes `div`; aufeinanderfolgende
 Zeilen bleiben zusammen, erst eine leere trennt Absaetze.
+
+Google Keep (`kind: keep`, Takeout-ZIPs, je bis 50 GB): Eine Notiz ist jede
+JSON-Datei mit beiden Zeitstempeln, Ordnernamen sind egal; Dateien anderer
+Dienste werden uebergangen, ohne Keep-Notiz meldet schon die Vorschau
+`import.keep.no_notes`. `import_id` ist `<Erstellzeit>:<Dateiname>` (bei gleichem
+Namen mit anderem Inhalt ergaenzt um einen Inhaltshash). Klartext wird maskiert
+und Zeile fuer Zeile uebernommen; die HTML-Fassung nur, wenn sie Formatierung
+traegt und Zeile fuer Zeile dasselbe sagt. Anhaenge werden ueber alle Teile am
+Dateinamen gesucht, dann `.jpg`/`.jpeg` bzw. `.3gp`/`.3gpp`, zuletzt die einzige
+Datei gleichen Stamms neben der Notiz. Papierkorb entfaellt, Archiv liegt in
+`Archiv/`. `sharees` wird nie gelesen; aus dem Text gebildete Titel und
+Meldungen enthalten keine E-Mail-Adressen. Zusatzfelder: `keep_labels` (kein Tag
+bildbar), `keep_pinned`, `keep_color`.
 
 OneNote: OneNote Desktop exportiert eine `.onepkg` per COM, pro Seite entsteht
 eine Notiz unter `<Ziel>/<Notizbuch>/<Abschnittsgruppen>/<Abschnitt>/`.

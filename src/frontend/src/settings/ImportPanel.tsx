@@ -58,6 +58,23 @@ const IMPORT_SOURCES = [
         preparing: 'Die Notizbücher werden gelesen ...',
     },
     {
+        kind: 'keep',
+        name: 'Google Keep',
+        title: 'Google Keep',
+        unit: 'Notizen',
+        description: 'Ein Google-Takeout als ZIP-Datei.',
+        steps: [
+            'Auf takeout.google.com nur „Keep“ auswählen und als Format ZIP nehmen.',
+            'Den Export herunterladen. Bei mehreren Teilen alle herunterladen.',
+            'Alle ZIP-Dateien hier zusammen auswählen, ohne sie zu entpacken.',
+        ],
+        chooseLabel: 'ZIP wählen',
+        folder: false,
+        fileHint: ['ZIP-Datei', 'ZIP-Dateien'],
+        confirm: '',
+        preparing: 'Die Notizen werden gelesen ...',
+    },
+    {
         kind: 'onenote',
         name: 'OneNote',
         title: 'OneNote',

@@ -34,6 +34,10 @@ Abschnitt der nächsten Version.
   (`.enex`) unter Einstellungen → Import. Notizen, Tags, Anhänge, Checklisten
   und Aufgaben werden übernommen; Links zwischen Notizen, wenn der Titel
   eindeutig ist. Verschlüsselte Abschnitte bleiben außen vor.
+- Du kannst jetzt aus Google Keep umziehen: Wähle die ZIP-Dateien aus Google
+  Takeout unter Einstellungen → Import. Notizen, Listen, Labels, Bilder und
+  Anhänge werden übernommen, archivierte Notizen landen im Ordner „Archiv“.
+  Der Papierkorb und die E-Mail-Adressen aus Freigaben bleiben außen vor.
 - Ein Klick auf einen Anhang (z. B. eine PDF) in einer Notiz zeigt die Datei im
   Windows-Explorer.
 
