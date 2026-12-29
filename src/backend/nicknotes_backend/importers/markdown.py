@@ -93,6 +93,7 @@ class MarkdownReader:
         self.source, self.label = "markdown", "Markdown"
         self._files = SourceReader()
         self._root_name = ""
+        self._read_warnings: list[str] = []  # per note; reported again by load()
         self._notes: dict[str, _Note] = {}  # source id -> note
         self._by_path: dict[str, str] = {}  # lowercase relative path -> source id
         self._note_names: dict[str, list[str]] = {}  # lowercase file name without .md -> paths
@@ -114,7 +115,7 @@ class MarkdownReader:
             notes=len(self._notes),
             attachments=attachments,
             tags=tags,
-            warnings=list(self.warnings),
+            warnings=[*self.warnings, *self._read_warnings],
             source_name=self.label,
         )
 
@@ -186,10 +187,11 @@ class MarkdownReader:
                 self._progress("Notizen werden gelesen ...", index, len(entries), entry.name)
             stem = posixpath.basename(entry.name)[:-3]
             try:
-                meta, body, _warnings = self._read(entry, entry.name)
+                meta, body, warnings = self._read(entry, entry.name)
             except (OSError, ValueError, ImportValidationError) as exc:
                 self.warnings.append(f"Notiz „{entry.name}“ konnte nicht gelesen werden: {exc}")
                 continue
+            self._read_warnings += [f"Notiz „{entry.name}“: {warning}" for warning in warnings]
             title = meta.get("title")
             title = " ".join(str(title).split()) if isinstance(title, (str, int, float)) else ""
             source_id = f"{self._root_name}/{entry.name}"

@@ -250,6 +250,10 @@ class MarkdownImportTests(unittest.TestCase):
         self.assertEqual((preview["sourceName"], preview["notes"], preview["attachments"], preview["tags"]), ("Markdown", 2, 1, 2))
         self.assertEqual(sorted(self.notebase.rglob("*")), before)
 
+    def test_preview_names_unreadable_properties(self) -> None:
+        self.put("a.md", "---\ntitle: {{title}}\n---\n")
+        self.assertTrue(any("nicht lesbar" in item for item in self.preview()["warnings"]))
+
     def test_second_import_creates_nothing_and_the_source_is_unchanged(self) -> None:
         self.put(".obsidian/app.json", "{}")
         self.put("Start.md", "[[Zwei]] ![[x.png]]\n")
