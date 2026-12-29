@@ -1,4 +1,7 @@
 """Zentrale Konfigurationswerte für den NickNotes-Backendbereich."""
+import os
+import sys
+from pathlib import Path
 
 REVIEW_DASHBOARD_DEFAULT_DAYS = 30
 REVIEW_DASHBOARD_DAYS_MIN = 1
@@ -33,5 +36,16 @@ IMPORT_MAX_ARCHIVE_BYTES = 10 * 1024 * 1024 * 1024
 IMPORT_MAX_NOTE_BYTES = 5 * 1024 * 1024
 IMPORT_MAX_ATTACHMENT_BYTES = 50 * 1024 * 1024
 
-ONENOTE_IMPORT_EXPORT_TIMEOUT_SECONDS = 900
-ONENOTE_IMPORT_MAX_RESULT_BYTES = 4 * 1024 * 1024
+# The reader for OneNote files is a program of its own (src/onenote-reader). The packaged service has it
+# next to itself; from source it is built with "npm run build:onenote-reader".
+_ONENOTE_READER_NAME = "onenote-reader.exe" if os.name == "nt" else "onenote-reader"
+ONENOTE_READER = Path(
+    os.environ.get("NICKNOTES_ONENOTE_READER")
+    or (
+        Path(sys.executable).parent / _ONENOTE_READER_NAME
+        if getattr(sys, "frozen", False)
+        else Path(__file__).resolve().parents[1] / "onenote-reader" / "target" / "release" / _ONENOTE_READER_NAME
+    )
+)
+ONENOTE_IMPORT_TIMEOUT_SECONDS = 600  # per section
+ONENOTE_IMPORT_MAX_OUTPUT_BYTES = 1024 * 1024

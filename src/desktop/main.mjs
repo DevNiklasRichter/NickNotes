@@ -112,7 +112,7 @@ const IMPORT_DIALOGS = {
   },
   onenote: {
     properties: ['openFile', 'multiSelections'],
-    filters: [{ name: 'OneNote-Paketdateien', extensions: ['onepkg'] }],
+    filters: [{ name: 'OneNote (ZIP, .one, .onepkg)', extensions: ['zip', 'one', 'onepkg'] }],
   },
 }
 const EXTERNAL_URL_SCHEME_ALLOWLIST = new Set(['http:', 'https:', 'mailto:'])

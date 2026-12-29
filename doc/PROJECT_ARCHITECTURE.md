@@ -245,15 +245,30 @@ Datei gleichen Stamms neben der Notiz. Papierkorb entfaellt, Archiv liegt in
 Meldungen enthalten keine E-Mail-Adressen. Zusatzfelder: `keep_labels` (kein Tag
 bildbar), `keep_pinned`, `keep_color`.
 
-OneNote: OneNote Desktop exportiert eine `.onepkg` per COM, pro Seite entsteht
-eine Notiz unter `<Ziel>/<Notizbuch>/<Abschnittsgruppen>/<Abschnitt>/`.
-`created_at`/`updated_at` stammen aus der Seite; zusaetzliche Felder
-`onenote_notebook`, `onenote_section`, `onenote_page_id` (Seiten-GUID, zugleich
-`import_id`; Notizen aus aelteren Importen werden daran erkannt),
-`onenote_page_level` (Unterseiten) und `onenote_authors` (nur bei mehreren
-Autoren). OneNote-Aufgaben werden To-dos mit Zeitmarker, andere
-OneNote-Kategorien Inline-Tags `{tag:onenote/...}` in der Gruppe `onenote`.
-Papierkorbseiten werden uebersprungen.
+OneNote (`kind: onenote`; `.one`, `.onepkg`, ZIP eines OneDrive-Downloads):
+OneNote muss nicht installiert sein. `src/onenote-reader` (Rust, Bibliothek
+`onenote_parser`) laeuft als eigener Prozess: `unpack` entpackt ein `.onepkg`
+(Pfade und Groessen geprueft), `read` wandelt **einen** Abschnitt in JSON und
+Mediendateien mit eigenen Namen um. Er schreibt nur in den Temp-Ordner, hat
+keinen Netzwerkcode und eine Speicherobergrenze (2 GB); Zeit und Plattenplatz
+begrenzt `process_limits.bounded_export`. Jede `.one` wird einzeln gelesen, das
+Inhaltsverzeichnis (`.onetoc2`) wird nicht benutzt. Ein nicht lesbarer Abschnitt
+kostet nur diesen Abschnitt und wird gemeldet, ebenso Handschrift; der
+Papierkorb entfaellt. Die Markdown-Umwandlung liegt in `importers/onenote.py`.
+Pro Seite entsteht eine Notiz unter
+`<Ziel>/<Notizbuch>/<Abschnittsgruppen>/<Abschnitt>/` (bei einer einzelnen
+`.one` ohne Notizbuch). `created_at`/`updated_at` stammen aus der Seite;
+zusaetzliche Felder `onenote_notebook`, `onenote_section`, `onenote_page_id`
+(Seiten-GUID in Grossbuchstaben, zugleich `import_id`; Notizen aus Importen
+ueber OneNote Desktop werden daran erkannt) und `onenote_page_level`
+(Unterseiten). OneNote-Aufgaben werden To-dos (als Erstellzeit dient die der
+Seite, eine eigene kennt die Datei nicht), andere OneNote-Kategorien
+Inline-Tags `{tag:onenote/...}` in der Gruppe `onenote`.
+
+Bauen: `npm run build:onenote-reader` (Rust, Version in
+`src/onenote-reader/rust-toolchain.toml`); im Paket liegt die EXE neben dem
+Backend. Ohne sie laeuft die App, der OneNote-Import meldet, dass er fehlt.
+`NICKNOTES_ONENOTE_READER` uebersteuert den Pfad.
 
 To-dos erhalten beim Bearbeiten und bei der Schnellerfassung im Fokus dieselben
 stabilen Blockreferenzen und Zeitfelder im Markdown

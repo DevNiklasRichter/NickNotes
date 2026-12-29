@@ -1,22 +1,25 @@
+"""OneNote-Import. Die Umwandlung wird mit erfundenem JSON des Lesers getestet, der Leser-Prozess mit
+leeren und beschaedigten Eingaben. Es liegt keine OneNote-Datei im Repo."""
 from __future__ import annotations
 
-import base64
+import io
 import json
+import os
 import shutil
 import subprocess
+import tempfile
 import unittest
-import uuid
+import zipfile
+from datetime import datetime, timezone
 from pathlib import Path
 from unittest import mock
-from xml.etree import ElementTree as ET
 
 from src.backend import api as backend_api
+from src.backend import config
 from src.backend.commands import ImportRequest
 from src.backend.errors import DomainError
 from src.backend.nicknotes_backend.importers import create_reader
 from src.backend.nicknotes_backend.importers import onenote as importer_module
-from src.backend.nicknotes_backend.indexer import VaultIndexer
-from src.backend.nicknotes_backend.markdown_io import parse_markdown_text
 from src.backend.nicknotes_backend.importers.model import ImportValidationError, LinkPlaceholders, safe_path_token
 from src.backend.nicknotes_backend.importers.onenote import (
     _LinkResolver,
@@ -24,119 +27,164 @@ from src.backend.nicknotes_backend.importers.onenote import (
     _onenote_wiki_target_from_href,
 )
 from src.backend.nicknotes_backend.importers.writer import ImportWriter
+from src.backend.nicknotes_backend.indexer import VaultIndexer
+from src.backend.nicknotes_backend.markdown_io import parse_markdown_text
 from src.backend.nicknotes_backend.todos import extract_todos_from_body
 from src.backend.nicknotes_backend.vault import VaultManager
 
-NS = "http://schemas.microsoft.com/office/onenote/2013/onenote"
 PNG_BYTES = b"\x89PNG\r\n\x1a\n" + b"\x00" * 24
-SECOND_PAGE_ID = "{22222222-2222-2222-2222-222222222222}"
+MAIN_PAGE_ID = "{11111111-0000-0000-0000-000000000001}"
+SECOND_PAGE_ID = "{22222222-2222-2222-2222-22222222222A}"
 
-MAIN_PAGE = f"""<?xml version="1.0"?>
-<one:Page xmlns:one="{NS}" ID="{{A}}{{1}}{{E1}}" name="Projekt Alpha" dateTime="2021-03-01T09:30:00.000Z" lastModifiedTime="2022-05-02T10:00:00.000Z" pageLevel="1">
-  <one:TagDef index="0" type="0" symbol="3" name="Aufgaben" />
-  <one:TagDef index="1" type="13" symbol="13" name="Für später" />
-  <one:QuickStyleDef index="0" name="PageTitle" />
-  <one:QuickStyleDef index="1" name="p" />
-  <one:QuickStyleDef index="2" name="h1" />
-  <one:QuickStyleDef index="3" name="code" />
-  <one:Title><one:OE><one:T><![CDATA[Projekt Alpha]]></one:T></one:OE></one:Title>
-  <one:Outline>
-    <one:Position x="36" y="400" z="1" />
-    <one:OEChildren><one:OE><one:T><![CDATA[Unten auf der Seite]]></one:T></one:OE></one:OEChildren>
-  </one:Outline>
-  <one:InkDrawing><one:Position x="10" y="600" z="3" /></one:InkDrawing>
-  <one:Outline>
-    <one:Position x="36" y="86" z="0" />
-    <one:OEChildren>
-      <one:OE quickStyleIndex="2" author="Alex" lastModifiedBy="Kim"><one:T><![CDATA[Überblick]]></one:T></one:OE>
-      <one:OE quickStyleIndex="1"><one:T><![CDATA[<span style='font-weight:bold'>Fett </span>und <span style='font-style:italic'>kursiv<br>zweite</span> Zeile]]></one:T></one:OE>
-      <one:OE><one:T><![CDATA[# kein Titel]]></one:T></one:OE>
-      <one:OE>
-        <one:List><one:Number numberSequence="0" numberFormat="##." text="3." /></one:List>
-        <one:T><![CDATA[Dritter Punkt]]></one:T>
-        <one:OEChildren>
-          <one:OE><one:List><one:Bullet bullet="2" /></one:List><one:T><![CDATA[Unterpunkt]]></one:T></one:OE>
-        </one:OEChildren>
-      </one:OE>
-      <one:OE><one:Tag index="0" completed="true" creationDate="2021-03-01T09:31:00.000Z" completionDate="2021-03-02T12:00:00.000Z" /><one:T><![CDATA[Angebot senden]]></one:T></one:OE>
-      <one:OE><one:Tag index="0" completed="false" creationDate="2021-03-01T09:32:00.000Z" /><one:T><![CDATA[Rechnung prüfen]]></one:T></one:OE>
-      <one:OE><one:Tag index="1" completed="false" /><one:T><![CDATA[Budget klären]]></one:T></one:OE>
-      <one:OE><one:T><![CDATA[Siehe <a href="onenote:#Zweite%20Seite&amp;section-id={{11111111-1111-1111-1111-111111111111}}&amp;page-id={SECOND_PAGE_ID}&amp;end">die andere Seite</a>, <a href="onenote:Abschnitt.one#section-id={{11111111-1111-1111-1111-111111111111}}&amp;end">den Abschnitt</a>, <a href="javascript:alert(1)">nichts</a> und https://example.org/info.]]></one:T></one:OE>
-      <one:OE quickStyleIndex="3"><one:T><![CDATA[print(1)]]></one:T></one:OE>
-      <one:OE quickStyleIndex="3"><one:T><![CDATA[    print(2)]]></one:T></one:OE>
-      <one:OE>
-        <one:Table>
-          <one:Row>
-            <one:Cell><one:OEChildren><one:OE><one:T><![CDATA[Spalte|A]]></one:T></one:OE></one:OEChildren></one:Cell>
-            <one:Cell><one:OEChildren><one:OE><one:T><![CDATA[B]]></one:T></one:OE></one:OEChildren></one:Cell>
-          </one:Row>
-          <one:Row>
-            <one:Cell><one:OEChildren><one:OE><one:Tag index="0" completed="false" /><one:T><![CDATA[In Zelle]]></one:T></one:OE></one:OEChildren></one:Cell>
-          </one:Row>
-        </one:Table>
-      </one:OE>
-      <one:OE><one:Image alt="Computergenerierter Alternativtext: Ein Bild"><one:CallbackID callbackID="cb-1" /></one:Image></one:OE>
-      <one:OE><one:Image><one:CallbackID callbackID="cb-missing" /></one:Image></one:OE>
-      <one:OE><one:InsertedFile preferredName="Vertrag 2021.pdf" pathCache="C:\\cache\\x.bin" /></one:OE>
-    </one:OEChildren>
-  </one:Outline>
-</one:Page>
-"""
 
-SECOND_PAGE = f"""<?xml version="1.0"?>
-<one:Page xmlns:one="{NS}" ID="{{A}}{{1}}{{E2}}" name="Zweite Seite" dateTime="2021-04-01T08:00:00.000Z" lastModifiedTime="2021-04-02T08:00:00.000Z" pageLevel="2">
-  <one:Outline><one:OEChildren><one:OE><one:T><![CDATA[Zurück zu [[Projekt Alpha]]]]></one:T></one:OE></one:OEChildren></one:Outline>
-</one:Page>
-"""
+def seconds(*parts: int) -> int:
+    return int(datetime(*parts, tzinfo=timezone.utc).timestamp())
+
+
+def text(*runs: str | dict) -> dict:
+    return {"type": "text", "runs": [{"text": run} if isinstance(run, str) else run for run in runs]}
+
+
+def element(*contents, style: str = "p", numbered: int | None = None, bullet: bool = False, tags=(), children=()) -> dict:
+    entry = None
+    if numbered is not None:
+        entry = {"numbered": True, "start": numbered or None}
+    elif bullet:
+        entry = {"numbered": False, "start": None}
+    return {
+        "style": style,
+        "list": entry,
+        "tags": list(tags),
+        "contents": [text(item) if isinstance(item, str) else item for item in contents],
+        "children": list(children),
+    }
+
+
+def tag(label: str, *, checkbox: bool = False, done: bool = False, completed: int | None = None) -> dict:
+    return {"label": label, "checkbox": checkbox, "done": done, "completed": completed}
+
+
+def page(page_id: str, title: str, *objects: dict, level: int = 1) -> dict:
+    return {
+        "id": page_id,
+        "title": title,
+        "level": level,
+        "created": seconds(2021, 3, 1, 9, 30),
+        "updated": seconds(2022, 5, 2, 10, 0),
+        "objects": list(objects),
+    }
+
+
+def outline(y: float, *elements: dict) -> dict:
+    return {"x": 36.0, "y": y, "elements": list(elements)}
+
+
+def onenote_link(title: str, page_id: str | None = None) -> str:
+    target = f"page-id={page_id.lower()}&" if page_id else ""
+    return f"onenote:#{title}&section-id={{33333333-3333-3333-3333-333333333333}}&{target}end"
+
+
+MAIN_PAGE = page(
+    MAIN_PAGE_ID,
+    "Projekt Alpha",
+    outline(400, element("Unten auf der Seite")),
+    {"x": 10.0, "y": 600.0, "elements": [element({"type": "ink"})]},
+    outline(
+        86,
+        element("Überblick", style="h1"),
+        element(text({"text": "Fett ", "bold": True}, "und ", {"text": "kursiv\nzweite", "italic": True}, " Zeile")),
+        element("# kein Titel"),
+        element("Dritter Punkt", numbered=3, children=[element("Unterpunkt", bullet=True)]),
+        element("Vierter Punkt", numbered=0),
+        element("Angebot senden", tags=[tag("Aufgaben", checkbox=True, done=True, completed=seconds(2021, 3, 2, 12, 0))]),
+        element("Rechnung prüfen", tags=[tag("Aufgaben", checkbox=True)]),
+        element("Budget klären", tags=[tag("Für später")]),
+        element(
+            text(
+                "Siehe ",
+                {"text": "die andere Seite", "link": onenote_link("Zweite%20Seite", SECOND_PAGE_ID)},
+                ", ",
+                {"text": "den Abschnitt", "link": onenote_link("Abschnitt.one").replace("#Abschnitt.one&", "#")},
+                ", ",
+                {"text": "nichts", "link": "javascript:alert(1)"},
+                " und https://example.org/info.",
+            )
+        ),
+        element("print(1)", style="code"),
+        element("    print(2)", style="code"),
+        element("Zitat", style="blockquote"),
+        element(text({"text": "x = 1", "font": "Consolas"})),
+        element(
+            {
+                "type": "table",
+                "rows": [
+                    [[element("Spalte|A")], [element("B")]],
+                    [[element("In Zelle", tags=[tag("Aufgaben", checkbox=True)])]],
+                ],
+            }
+        ),
+        element({"type": "image", "file": "m00001.bin", "alt": "Computergenerierter Alternativtext: Ein Bild", "name": ""}),
+        element({"type": "image", "file": None, "alt": "", "name": ""}),
+        element({"type": "file", "file": "m00002.bin", "name": "Vertrag 2021.pdf", "tooLarge": False}),
+        element({"type": "file", "file": None, "name": "Film.mp4", "tooLarge": True}),
+    ),
+)
+SECOND_PAGE = page(SECOND_PAGE_ID, "Zweite Seite", outline(0, element("Zurück zu [[Projekt Alpha]]")), level=2)
+
+
+def write_media(folder: Path) -> None:
+    (folder / "m00001.bin").write_bytes(PNG_BYTES)
+    (folder / "m00002.bin").write_bytes(b"%PDF-1.4 fake")
 
 
 class OneNoteConverterTests(unittest.TestCase):
-    def convert(self, xml: str, resolver: _LinkResolver | None = None, media: dict[str, str] | None = None, files=None):
-        return _PageConverter(ET.fromstring(xml.split("?>", 1)[1]), media or {}, files or {}, resolver).convert()
+    def setUp(self) -> None:
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.media = Path(temp.name)
+        write_media(self.media)
 
     def test_converts_structure_formatting_todos_and_tags(self) -> None:
         links = LinkPlaceholders()
-        resolver = _LinkResolver(links, {})
-        page = self.convert(
-            MAIN_PAGE,
-            resolver,
-            media={"cb-1": "image-1"},
-            files={1: ("Vertrag 2021.pdf", "file-1")},
-        )
-        body = page.body
-        # Reading order follows the position on the page, not the XML order.
+        converted = _PageConverter(MAIN_PAGE, self.media, _LinkResolver(links, {})).convert()
+        body = converted.body
+        # Reading order follows the position on the page, not the stored order.
         self.assertLess(body.index("# Überblick"), body.index("Unten auf der Seite"))
         self.assertIn("**Fett** und *kursiv*\n*zweite* Zeile", body)
         self.assertIn("\\# kein Titel", body)
-        self.assertIn("3. Dritter Punkt\n   - Unterpunkt", body)
+        self.assertIn("3. Dritter Punkt\n   - Unterpunkt\n4. Vierter Punkt", body)
         self.assertRegex(body, r"- \[x\] Angebot senden <!-- nn:todo created=2021-03-01T\S+ completed=2021-03-02T\S+ --> \^nn-todo_[0-9a-f]{16}")
         self.assertRegex(body, r"- \[ \] Rechnung prüfen <!-- nn:todo created=2021-03-01T\S+ --> \^nn-todo_[0-9a-f]{16}")
         self.assertIn("Budget klären {tag:onenote/fuer-spaeter}", body)
-        self.assertEqual(page.tags, {"fuer-spaeter": "Für später"})
-        self.assertIn(links.note([SECOND_PAGE_ID], "die andere Seite", fallback="[[Zweite Seite|die andere Seite]]"), body)
+        self.assertEqual(converted.tags, {"fuer-spaeter": "Für später"})
+        self.assertIn(links.note([SECOND_PAGE_ID.lower()], "die andere Seite", fallback="[[Zweite Seite|die andere Seite]]"), body)
         self.assertIn(", den Abschnitt, nichts und [https://example.org/info](https://example.org/info).", body)
         self.assertNotIn("javascript", body)
         self.assertIn("```\nprint(1)\n    print(2)\n```", body)
+        self.assertIn("> Zitat", body)
+        self.assertIn("`x = 1`", body)
         self.assertIn("| Spalte\\|A | B |\n| --- | --- |\n| [ ] In Zelle |  |", body)
         self.assertIn(links.asset("image-1", "Bild", image=True), body)
         self.assertIn("_[Bild aus OneNote nicht übernommen]_", body)
-        self.assertIn(links.asset("file-1", "Vertrag 2021.pdf", image=False), body)
-        self.assertEqual(page.missing_media, 1)
-        self.assertEqual(page.ink_count, 1)
-        self.assertEqual(page.authors, ["Alex", "Kim"])
-        self.assertEqual(page.created.isoformat()[:4], "2021")
-        self.assertEqual(page.updated.isoformat()[:4], "2022")
+        self.assertIn(links.asset("file-m00002", "Vertrag 2021.pdf", image=False), body)
+        self.assertEqual([asset.name for asset in converted.assets], ["image_001.png", "Vertrag 2021.pdf"])
+        self.assertEqual(converted.missing_media, 2)
+        messages = " ".join(converted.messages)
+        self.assertIn("1 Freihandelement", messages)
+        self.assertIn("„Film.mp4“ ist größer als 50 MB", messages)
+        self.assertEqual(converted.created.isoformat()[:4], "2021")
+        self.assertEqual(converted.updated.isoformat()[:4], "2022")
         todos = extract_todos_from_body(body, "note")
         self.assertEqual([(todo.raw_text, todo.checked) for todo in todos], [("Angebot senden", True), ("Rechnung prüfen", False)])
         self.assertTrue(todos[0].created_at.startswith("2021-03-01"))
         self.assertTrue((todos[0].completed_at or "").startswith("2021-03-02"))
 
-    def test_unbalanced_inline_markup_keeps_markers_balanced(self) -> None:
-        xml = f"""<?xml version="1.0"?><one:Page xmlns:one="{NS}"><one:Outline><one:OEChildren>
-          <one:OE><one:T><![CDATA[<span style='font-weight:bold'>A<br>B</span> C</i> <b>D]]></one:T></one:OE>
-        </one:OEChildren></one:Outline></one:Page>"""
-        body = self.convert(xml).body
-        self.assertEqual(body, "**A**\n**B** C **D**")
+    def test_media_names_from_outside_are_not_taken(self) -> None:
+        (self.media.parent / "fremd.bin").unlink(missing_ok=True)
+        content = {"type": "file", "file": "..\\section.json", "name": "a.txt"}
+        (self.media / "section.json").write_text("{}", encoding="utf-8")
+        converted = _PageConverter(page("", "A", outline(0, element(content))), self.media).convert()
+        self.assertEqual((converted.assets, converted.missing_media), ([], 1))
 
     def test_section_links_are_not_turned_into_page_links(self) -> None:
         self.assertEqual(_onenote_wiki_target_from_href("onenote:Abschnitt.one#section-id={1-2}&end"), "")
@@ -145,94 +193,75 @@ class OneNoteConverterTests(unittest.TestCase):
 
 class OneNoteImportTests(unittest.TestCase):
     def setUp(self) -> None:
-        base_tmp = Path.cwd() / "src" / "backend" / "tests" / "_runtime"
-        base_tmp.mkdir(parents=True, exist_ok=True)
-        self.test_root = base_tmp / f"onenote_{uuid.uuid4().hex}"
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.test_root = Path(temp.name).resolve()
         self.vault_path = self.test_root / "vault"
-        self.vault_path.mkdir(parents=True)
+        self.vault_path.mkdir()
         self.vault = VaultManager(self.vault_path)
         self.vault.ensure_structure()
-        self.package = self.test_root / "Notizbuch.onepkg"
-        self.package.write_bytes(b"MSCF fake package")
-        self.cache_file = self.test_root / "cache.bin"
-        self.cache_file.write_bytes(b"%PDF-1.4 fake")
-        self.pages = [
-            {"xml": MAIN_PAGE, "title": "Projekt Alpha", "sections": ["Gruppe", "Abschnitt"], "pageLinkId": "{11111111-0000-0000-0000-000000000001}", "image": True, "attachment": True},
-            {"xml": SECOND_PAGE, "title": "Zweite Seite", "sections": "Abschnitt", "pageLinkId": SECOND_PAGE_ID},
-        ]
-        available = mock.patch.object(importer_module, "_onenote_desktop_available", return_value=True)
-        available.start()
-        self.addCleanup(available.stop)
+        # What the fake reader answers per section file (by name without extension).
+        self.sections: dict[str, list[dict]] = {"Abschnitt": [MAIN_PAGE], "Weiteres": [SECOND_PAGE]}
+        self.package = self.zip("Notizbuch.zip", ["Gruppe/Abschnitt.one", "Weiteres.one", "Open.onetoc2", "OneNote_RecycleBin/Alt.one"])
+        self.calls: list[str] = []
+        reader = self.test_root / "onenote-reader.exe"
+        reader.write_bytes(b"MZ")
+        patcher = mock.patch.object(config, "ONENOTE_READER", reader)
+        patcher.start()
+        self.addCleanup(patcher.stop)
 
-    def tearDown(self) -> None:
-        shutil.rmtree(self.test_root, ignore_errors=True)
+    def zip(self, name: str, entries: list[str]) -> Path:
+        buffer = io.BytesIO()
+        with zipfile.ZipFile(buffer, "w") as archive:
+            for entry in entries:
+                archive.writestr(entry, b"content")
+        path = self.test_root / name
+        path.write_bytes(buffer.getvalue())
+        return path
 
-    def fake_export(self, command, output_dir, _cwd, _timeout, _max_output):
-        """Stands in for the PowerShell/OneNote export: writes what the script would write."""
-        result_path = Path(command[command.index("-ResultPath") + 1])
-        result_pages = []
-        for index, page in enumerate(self.pages, start=1):
-            xml_path = output_dir / f"{index:04d}_page.xml"
-            xml_path.write_text(page["xml"], encoding="utf-8-sig")
-            entry = {"path": str(xml_path), "title": page["title"], "notebook": "Notizbuch", "sections": page["sections"], "pageLinkId": page["pageLinkId"], "binaryObjects": [], "attachments": []}
-            media_dir = output_dir / f"{index:04d}_media"
-            if page.get("image"):
-                media_dir.mkdir(exist_ok=True)
-                (media_dir / "image_001.b64").write_text(base64.b64encode(PNG_BYTES).decode("ascii"), encoding="ascii")
-                entry["binaryObjects"] = [{"callbackId": "cb-1", "path": str(media_dir / "image_001.b64")}]
-            if page.get("attachment"):
-                media_dir.mkdir(exist_ok=True)
-                shutil.copyfile(self.cache_file, media_dir / "file_001.pdf")
-                entry["attachments"] = {"ordinal": 1, "name": "Vertrag 2021.pdf", "path": str(media_dir / "file_001.pdf")}
-            result_pages.append(entry)
-        result_path.write_text(json.dumps({"pages": result_pages, "warnings": "Abschnitt 'Leer.one' enthält keine Seiten."}), encoding="utf-8-sig")
+    def fake_reader(self, command, output_dir, *_args, **_kwargs):
+        """Stands in for the reader process: writes what it would write."""
+        _exe, mode, source, output = command
+        self.calls.append(f"{mode} {Path(source).name}")
+        pages = self.sections.get(Path(source).stem)
+        if pages is None:
+            return subprocess.CompletedProcess(command, 1, b"", b"cannot read section")
+        write_media(Path(output))
+        (Path(output) / "section.json").write_text(json.dumps({"pages": pages, "unreadable": 0}), encoding="utf-8")
         return subprocess.CompletedProcess(command, 0, b"", b"")
 
-    def reader(self):
-        return create_reader("onenote", [str(self.package)], None, self.vault)
+    def reader(self, source: Path | None = None):
+        return create_reader("onenote", [str(source or self.package)], None, self.vault)
 
-    def writer(self) -> ImportWriter:
-        return ImportWriter(self.vault, self.reader())
+    def run_import(self, source: Path | None = None, target_folder: str = "Import") -> dict:
+        with mock.patch.object(importer_module, "bounded_export", side_effect=self.fake_reader):
+            return ImportWriter(self.vault, self.reader(source)).run([str(source or self.package)], target_folder)
 
-    def run_import(self, target_folder: str = "Import") -> dict:
-        with mock.patch.object(importer_module, "bounded_export", side_effect=self.fake_export):
-            return self.writer().run([str(self.package)], target_folder)
+    def note(self, relative: str) -> tuple[dict, str]:
+        return parse_markdown_text((self.vault_path / "Import" / f"{relative}.md").read_text(encoding="utf-8"))
 
     def test_import_writes_notes_media_metadata_and_report(self) -> None:
         result = self.run_import()
 
-        self.assertEqual(result["importedNotes"], 2, result["warnings"])
-        self.assertEqual(result["mediaFiles"], 2)
-        main_note = self.vault_path / "Import" / "Notizbuch" / "Gruppe" / "Abschnitt" / "Projekt_Alpha.md"
-        second_note = self.vault_path / "Import" / "Notizbuch" / "Abschnitt" / "Zweite_Seite.md"
-        self.assertEqual(sorted(result["createdNotes"]), sorted([main_note.relative_to(self.vault_path).as_posix(), second_note.relative_to(self.vault_path).as_posix()]))
-
-        meta, body = parse_markdown_text(main_note.read_text(encoding="utf-8"))
+        self.assertEqual((result["importedNotes"], result["mediaFiles"]), (2, 2), result["warnings"])
+        self.assertEqual(self.calls, ["read Abschnitt.one", "read Weiteres.one"], "the recycle bin is left out")
+        meta, body = self.note("Notizbuch/Gruppe/Abschnitt/Projekt_Alpha")
         self.assertEqual(meta["title"], "Projekt Alpha")
         self.assertTrue(meta["created_at"].startswith("2021-03-01"))
         self.assertTrue(meta["updated_at"].startswith("2022-05-02"))
         self.assertTrue(meta["id"].startswith("nt_20210301_"))
-        self.assertEqual(meta["onenote_notebook"], "Notizbuch")
-        self.assertEqual(meta["onenote_section"], "Gruppe/Abschnitt")
-        self.assertEqual(meta["onenote_authors"], ["Alex", "Kim"])
+        self.assertEqual((meta["onenote_notebook"], meta["onenote_section"]), ("Notizbuch", "Gruppe/Abschnitt"))
         self.assertIn("onenote:fuer-spaeter", meta["tags_auto"])
-        self.assertIn("[[Import/Notizbuch/Abschnitt/Zweite_Seite|die andere Seite]]", body)
-        self.assertIn("![Bild](/.media/Import/Notizbuch/Gruppe/Abschnitt/Projekt_Alpha/image_001.png)", body)
-        self.assertIn("[Vertrag 2021.pdf](/.media/Import/Notizbuch/Gruppe/Abschnitt/Projekt_Alpha/Vertrag_2021.pdf)", body)
-        media_dir = self.vault_path / ".media" / "Import" / "Notizbuch" / "Gruppe" / "Abschnitt" / "Projekt_Alpha"
-        self.assertEqual((media_dir / "image_001.png").read_bytes(), PNG_BYTES)
-        self.assertTrue((media_dir / "Vertrag_2021.pdf").is_file())
-        self.assertFalse((self.vault_path / ".media" / "Import" / "Notizbuch" / "Abschnitt").exists(), "pages without media get no media folder")
+        self.assertIn("[[Import/Notizbuch/Weiteres/Zweite_Seite|die andere Seite]]", body)
+        media = "/.media/Import/Notizbuch/Gruppe/Abschnitt/Projekt_Alpha"
+        self.assertIn(f"![Bild]({media}/image_001.png)", body)
+        self.assertIn(f"[Vertrag 2021.pdf]({media}/Vertrag_2021.pdf)", body)
+        self.assertEqual((self.vault_path / media.lstrip("/") / "image_001.png").read_bytes(), PNG_BYTES)
+        self.assertEqual((meta["import_source"], meta["import_id"], meta["onenote_page_id"]), ("onenote", MAIN_PAGE_ID, MAIN_PAGE_ID))
 
-        self.assertEqual((meta["import_source"], meta["import_id"]), ("onenote", "{11111111-0000-0000-0000-000000000001}"))
-
-        second_meta, second_body = parse_markdown_text(second_note.read_text(encoding="utf-8"))
-        self.assertEqual(second_meta["onenote_page_id"], SECOND_PAGE_ID)
-        self.assertEqual(second_meta["onenote_page_level"], 2)
-        self.assertNotIn("onenote_authors", second_meta)
+        second_meta, second_body = self.note("Notizbuch/Weiteres/Zweite_Seite")
+        self.assertEqual((second_meta["onenote_page_id"], second_meta["onenote_page_level"]), (SECOND_PAGE_ID, 2))
         self.assertIn("[[Import/Notizbuch/Gruppe/Abschnitt/Projekt_Alpha|Projekt Alpha]]", second_body)
-
-        self.assertTrue(any("Leer.one" in warning for warning in result["warnings"]))
         self.assertTrue(any("Freihandelement" in warning for warning in result["warnings"]))
         report = json.loads((self.vault_path / result["reportPath"]).read_text(encoding="utf-8"))
         self.assertEqual(report["result"]["importedNotes"], 2)
@@ -240,50 +269,74 @@ class OneNoteImportTests(unittest.TestCase):
     def test_reimport_skips_pages_that_are_already_in_the_notebase(self) -> None:
         self.run_import()
         second = self.run_import()
+        self.assertEqual((second["importedNotes"], second["skippedDuplicates"]), (0, 2))
 
-        self.assertEqual(second["importedNotes"], 0)
-        self.assertEqual(second["skippedDuplicates"], 2)
-        self.assertFalse(list(self.vault_path.rglob("Projekt_Alpha_2.md")))
-
-    def test_reimport_recognizes_notes_from_before_import_ids(self) -> None:
-        self.run_import()
-        for note in (self.vault_path / "Import").rglob("*.md"):
-            lines = note.read_text(encoding="utf-8").split("\n")
-            note.write_text("\n".join(line for line in lines if not line.startswith("import_")), encoding="utf-8")
-
-        self.assertEqual(self.run_import()["skippedDuplicates"], 2)
-
-    def test_broken_page_is_skipped_without_leaving_files_behind(self) -> None:
-        self.pages[0]["xml"] = "<one:Page xmlns:one='x'><unclosed></one:Page>"
-
+    def test_pages_imported_through_onenote_desktop_are_recognized(self) -> None:
+        # The old way wrote the page id as OneNote gave it, partly without import_source and import_id.
+        folder = self.vault_path / "Alt"
+        folder.mkdir()
+        (folder / "Projekt.md").write_text(f"---\nid: nt_1\nonenote_page_id: '{MAIN_PAGE_ID}'\n---\nx\n", encoding="utf-8")
+        (folder / "Zweite.md").write_text(
+            f"---\nid: nt_2\nimport_source: onenote\nimport_id: '{SECOND_PAGE_ID.lower()}'\n---\nx\n", encoding="utf-8"
+        )
         result = self.run_import()
+        self.assertEqual((result["importedNotes"], result["skippedDuplicates"]), (0, 2))
 
+    def test_a_broken_section_costs_only_this_section(self) -> None:
+        del self.sections["Weiteres"]
+        result = self.run_import()
         self.assertEqual(result["importedNotes"], 1)
-        self.assertEqual(result["skippedNotes"], 1)
-        self.assertTrue(any("Projekt Alpha" in warning for warning in result["warnings"]))
-        self.assertFalse(list(self.vault_path.rglob("Projekt_Alpha*.md")))
-        self.assertFalse(list((self.vault_path / ".media").rglob("image_001.png")))
+        self.assertTrue(any("Weiteres" in warning and "übersprungen" in warning for warning in result["warnings"]), result["warnings"])
 
-    def test_failed_package_reports_the_reason(self) -> None:
-        failed = subprocess.CompletedProcess([], 1, b"", "export_onepkg.ps1 : OneNote Desktop ist nicht als COM-Anwendung verfügbar.\n+ CategoryInfo : x".encode("utf-8"))
-        with mock.patch.object(importer_module, "bounded_export", return_value=failed):
+    def test_locked_and_empty_sections_are_reported(self) -> None:
+        self.sections["Weiteres"] = []
+
+        def locked(command, output_dir, *args, **kwargs):
+            if Path(command[2]).stem == "Abschnitt":
+                return subprocess.CompletedProcess(command, 1, b"", b"cannot read section: data is encrypted")
+            return self.fake_reader(command, output_dir, *args, **kwargs)
+
+        with mock.patch.object(importer_module, "bounded_export", side_effect=locked):
             with self.assertRaises(ImportValidationError) as caught:
-                self.writer().run([str(self.package)])
+                self.reader().preview()
         self.assertEqual(caught.exception.code, "import.no_pages")
-        self.assertIn("nicht als COM-Anwendung verfügbar", caught.exception.message)
-        self.assertNotIn("CategoryInfo", caught.exception.message)
+        self.assertIn("ist kennwortgeschützt", caught.exception.message)
 
-    def test_missing_onenote_desktop_stops_before_export(self) -> None:
-        with mock.patch.object(importer_module, "_onenote_desktop_available", return_value=False), mock.patch.object(importer_module, "bounded_export") as export:
-            with self.assertRaises(ImportValidationError) as caught:
-                self.writer().run([str(self.package)])
+    def test_limits_of_the_reader_skip_the_section(self) -> None:
+        def stopped(command, output_dir, *args, **kwargs):
+            if Path(command[2]).stem == "Weiteres":
+                raise ValueError("limit")
+            return self.fake_reader(command, output_dir, *args, **kwargs)
+
+        with mock.patch.object(importer_module, "bounded_export", side_effect=stopped):
             preview = self.reader().preview().as_dict()
-        self.assertEqual(caught.exception.code, "import.onenote_missing")
-        export.assert_not_called()
-        self.assertIn("nicht gefunden", preview["warnings"][0])
+        self.assertEqual((preview["notes"], preview["attachments"], preview["tags"]), (1, 2, 1))
+        self.assertTrue(any("Weiteres" in warning for warning in preview["warnings"]))
+
+    def test_notebook_name_comes_from_the_folder_of_a_download(self) -> None:
+        download = self.zip("OneDrive_1.zip", ["Mein Buch/Abschnitt.one", "Mein Buch/Open.onetoc2"])
+        self.run_import(download)
+        meta, _body = self.note("Mein_Buch/Abschnitt/Projekt_Alpha")
+        self.assertEqual(meta["onenote_notebook"], "Mein Buch")
+
+    def test_single_section_file(self) -> None:
+        section = self.test_root / "Abschnitt.one"
+        section.write_bytes(b"content")
+        self.run_import(section)
+        meta, _body = self.note("Abschnitt/Projekt_Alpha")
+        self.assertNotIn("onenote_notebook", meta)
+        self.assertEqual(meta["onenote_section"], "Abschnitt")
+
+    def test_missing_reader_is_explained(self) -> None:
+        with mock.patch.object(config, "ONENOTE_READER", self.test_root / "fehlt.exe"):
+            for action in (lambda: self.reader().preview(), self.run_import):
+                with self.assertRaises(ImportValidationError) as caught:
+                    action()
+                self.assertEqual(caught.exception.code, "import.onenote_reader_missing")
+        self.assertEqual(self.calls, [])
 
     def test_target_folder_must_stay_a_regular_notebase_folder(self) -> None:
-        writer = self.writer()
+        writer = ImportWriter(self.vault, self.reader())
         for target in ("../außen", "Import/../x", ".system", "C:/Temp"):
             with self.subTest(target=target), self.assertRaises(ImportValidationError):
                 writer.resolve_target_base(target)
@@ -295,28 +348,65 @@ class OneNoteImportUseCaseTests(unittest.TestCase):
     def setUp(self) -> None:
         self.helper = OneNoteImportTests("test_import_writes_notes_media_metadata_and_report")
         self.helper.setUp()
-        self.indexer = VaultIndexer(self.helper.vault.db_path)
-        backend_api.state.start_session(vault=self.helper.vault, indexer=self.indexer)
-
-    def tearDown(self) -> None:
-        backend_api.state.dispose_session()
-        self.helper.tearDown()
-        self.helper.doCleanups()
+        self.addCleanup(self.helper.doCleanups)
+        indexer = VaultIndexer(self.helper.vault.db_path)
+        backend_api.state.start_session(vault=self.helper.vault, indexer=indexer)
+        self.addCleanup(backend_api.state.dispose_session)
 
     def test_import_registers_onenote_tags_and_reindexes(self) -> None:
-        with mock.patch.object(importer_module, "bounded_export", side_effect=self.helper.fake_export):
+        with mock.patch.object(importer_module, "bounded_export", side_effect=self.helper.fake_reader):
             response = backend_api.start_import(ImportRequest(kind="onenote", sourcePaths=[str(self.helper.package)], targetFolder=""))
 
         self.assertEqual(response["import"]["importedNotes"], 2)
         groups = {group["id"]: group for group in self.helper.vault.read_tag_groups()}
-        self.assertEqual(groups["onenote"]["displayName"], "OneNote")
-        self.assertEqual([(tag["id"], tag["displayName"]) for tag in groups["onenote"]["tags"]], [("fuer-spaeter", "Für später")])
+        self.assertEqual([(item["id"], item["displayName"]) for item in groups["onenote"]["tags"]], [("fuer-spaeter", "Für später")])
         self.assertGreaterEqual(response["counts"]["notes"], 2)
 
     def test_invalid_target_is_a_validation_error(self) -> None:
         with self.assertRaises(DomainError) as caught:
             backend_api.start_import(ImportRequest(kind="onenote", sourcePaths=[str(self.helper.package)], targetFolder="../x"))
         self.assertEqual(caught.exception.status_code, 400)
+
+
+class OneNoteReaderProcessTests(unittest.TestCase):
+    """The built reader itself. Locally it may be missing; the CI has to build it first."""
+
+    def setUp(self) -> None:
+        if not config.ONENOTE_READER.is_file():
+            if os.environ.get("CI"):
+                self.fail("The CI must build the OneNote reader before the tests (npm run build:onenote-reader).")
+            self.skipTest("OneNote-Leser ist nicht gebaut (npm run build:onenote-reader)")
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.root = Path(temp.name).resolve() / "Ordner mit Leerzeichen und Ümlaut"
+        (self.root / "vault").mkdir(parents=True)
+        self.vault = VaultManager(self.root / "vault")
+        self.vault.ensure_structure()
+
+    def preview_error(self, path: Path) -> ImportValidationError:
+        reader = create_reader("onenote", [str(path)], None, self.vault)
+        self.addCleanup(reader.close)
+        with self.assertRaises(ImportValidationError) as caught:
+            reader.preview()
+        return caught.exception
+
+    def test_damaged_and_empty_files_end_as_messages(self) -> None:
+        for name, content in (("Kaputt ü.one", bytes(range(256)) * 64), ("Paket ü.onepkg", b"MSCF nonsense"), ("Buch.zip", b"PK nonsense")):
+            path = self.root / name
+            path.write_bytes(content)
+            error = self.preview_error(path)
+            self.assertEqual(error.code, "import.no_pages", name)
+            self.assertIn(name, error.message)
+            self.assertNotIn(str(self.root), error.message)
+
+    @unittest.skipUnless(shutil.which("makecab"), "makecab gibt es nur unter Windows")
+    def test_unpacks_a_package_and_reads_each_section(self) -> None:
+        section = self.root / "Abschnitt ä.one"
+        section.write_bytes(b"not a section" * 100)
+        package = self.root / "Büro.onepkg"
+        subprocess.run(["makecab", str(section), str(package)], check=True, capture_output=True, cwd=self.root)
+        error = self.preview_error(package)
+        self.assertIn("Abschnitt „Abschnitt", error.message)
 
 
 if __name__ == "__main__":

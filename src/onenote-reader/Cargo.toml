@@ -1,0 +1,20 @@
+[package]
+name = "onenote-reader"
+version = "0.1.0"
+edition = "2024"
+license = "MIT"
+publish = false
+
+[dependencies]
+# Unpacks .onepkg files (the same crate the parser uses for this).
+cab = "0.6"
+onenote_parser = "=2.1.1"
+# The result goes to the Python service as JSON; escaping it by hand would be error prone.
+serde_json = "1"
+# Path type of the parser API.
+typed-path = "0.12"
+
+[profile.release]
+strip = true
+lto = true
+panic = "abort"

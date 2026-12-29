@@ -12,7 +12,7 @@ if(tagged.status!==0||tagged.stdout.trim()!==head.stdout.trim())throw new Error(
 if(!process.env.NICKNOTES_PUBLISHER_NAME)throw new Error('Set NICKNOTES_PUBLISHER_NAME on the signing laptop to the certificate Common Name.')
 if(!process.env.npm_execpath)throw new Error('Run npm run package:release')
 const env={...process.env,NICKNOTES_RELEASE_BUILD:'1'}
-for(const script of ['build','build:backend','stage:app']){
+for(const script of ['build','build:backend','build:onenote-reader','stage:app']){
   const result=spawnSync(process.execPath,[process.env.npm_execpath,'run',script],{cwd:root,env,stdio:'inherit',windowsHide:true})
   if(result.status!==0)process.exit(result.status??1)
 }
