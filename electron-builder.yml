@@ -19,6 +19,14 @@ extraResources:
     to: backend
 compression: normal
 electronLanguages: [de, en-US]
+# The packaged app never runs as plain Node and takes no debugger switches; it only loads its own app.asar.
+# scripts/verify-package.mjs checks these values in the built executable.
+electronFuses:
+  runAsNode: false
+  enableNodeOptionsEnvironmentVariable: false
+  enableNodeCliInspectArguments: false
+  onlyLoadAppFromAsar: true
+  enableEmbeddedAsarIntegrityValidation: true
 win:
   icon: build/icon.ico
   target:
