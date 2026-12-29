@@ -250,8 +250,8 @@ function registerCaptureShortcut() {
 }
 
 function desktopState() {
-  const {captureShortcut, keepInTray, dailyOverview} = desktopSettings.current
-  return {captureShortcut, keepInTray, dailyOverview, shortcutRegistered, shortcuts: CAPTURE_SHORTCUTS, overviewTimes: OVERVIEW_TIMES}
+  const {captureShortcut, keepInTray, dailyOverview, backupFolder, weeklyBackup} = desktopSettings.current
+  return {captureShortcut, keepInTray, dailyOverview, backupFolder, weeklyBackup, shortcutRegistered, shortcuts: CAPTURE_SHORTCUTS, overviewTimes: OVERVIEW_TIMES}
 }
 
 function updateTrayMenu() {

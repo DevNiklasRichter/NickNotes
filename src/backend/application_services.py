@@ -4,12 +4,13 @@ import time
 import logging
 import hashlib
 import base64
+import errno
 import binascii
 import json
 import re
 import threading
 from .session import RuntimeState, SessionRegistry, bound_runtime, coordinated
-from .commands import (CapturePreviewRequest, CaptureSaveRequest, FavoriteFolderRequest, FocusMitUpdateRequest, FocusQuickCaptureRequest, FocusSessionLogRequest, FocusThoughtRequest, NoteBaseDeleteRequest, NoteBaseRenameRequest, NoteCreateRequest, NoteFileDeleteRequest, NoteFileMoveBatchRequest, NoteFileMoveRequest, NoteFileRenameRequest, NoteGroupCreateRequest, NoteGroupDeleteRequest, NoteGroupMoveRequest, NoteGroupRenameRequest, NoteMediaAddRequest, NoteSaveRequest, ImportRequest, TagCreateRequest, TagDeleteRequest, TagGroupDeleteRequest, TagGroupRenameRequest, TagGroupRequest, TagMatchApplyRequest, TagRenameRequest, TaskFollowUpRequest, TemplateDeleteRequest, TemplateSaveRequest, TodoToggleRequest, UiSettingsUpdateRequest, VaultCreateRequest, VaultOpenRequest)
+from .commands import (CapturePreviewRequest, CaptureSaveRequest, FavoriteFolderRequest, FocusMitUpdateRequest, FocusQuickCaptureRequest, FocusSessionLogRequest, FocusThoughtRequest, NoteBaseBackupRequest, NoteBaseDeleteRequest, NoteBaseRenameRequest, NoteCreateRequest, NoteFileDeleteRequest, NoteFileMoveBatchRequest, NoteFileMoveRequest, NoteFileRenameRequest, NoteGroupCreateRequest, NoteGroupDeleteRequest, NoteGroupMoveRequest, NoteGroupRenameRequest, NoteMediaAddRequest, NoteSaveRequest, ImportRequest, TagCreateRequest, TagDeleteRequest, TagGroupDeleteRequest, TagGroupRenameRequest, TagGroupRequest, TagMatchApplyRequest, TagRenameRequest, TaskFollowUpRequest, TemplateDeleteRequest, TemplateSaveRequest, TodoToggleRequest, UiSettingsUpdateRequest, VaultCreateRequest, VaultOpenRequest)
 from datetime import date, datetime
 from pathlib import Path
 from types import SimpleNamespace
@@ -48,6 +49,7 @@ from .nicknotes_backend.local_data import notebase_data_path
 from .nicknotes_backend.source_journal import active_journal, pending_recovery
 from .nicknotes_backend.file_io import atomic_write_text
 from .nicknotes_backend.trash import move_to_trash
+from .nicknotes_backend.backup import automatic_due, create_backup
 
 """Application layer entry points for NickNotes backend API controllers."""
 
@@ -667,6 +669,36 @@ class BackendApiService:
 
     def get_import_status(self) -> dict[str, Any]:
         return self.state.imports.snapshot()
+
+    def backup_notebase(self, req: NoteBaseBackupRequest) -> dict[str, Any]:
+        """Save the open NoteBase as a ZIP. Takes the operation lock itself, only while notes are read."""
+        vault, _indexer = self.require_loaded()
+        root = vault.vault_path.resolve()
+
+        def refuse(message: str) -> ValidationDomainError:
+            return ValidationDomainError(message, operation="backup_notebase", vault_id=str(root))
+
+        raw = req.folder.strip()
+        if not raw or not Path(raw).is_absolute():
+            raise refuse("Bitte einen Ordner für die Sicherungen wählen.")
+        chosen = Path(raw).resolve()
+        if not chosen.is_dir():
+            raise refuse(f"Der Ordner für die Sicherungen ist nicht erreichbar: {chosen}")
+        if chosen.is_relative_to(root):
+            raise refuse("Die Sicherung darf nicht in der NoteBase selbst liegen. Bitte einen anderen Ordner wählen.")
+        # The hash keeps NoteBases of the same name apart.
+        folder = chosen / notebase_data_path(root).name
+        now = datetime.now()
+        if req.automatic and not automatic_due(folder, now):
+            return {"created": False}
+        try:
+            result = create_backup(root, folder, now=now, automatic=req.automatic, lock=self.state.operation_lock)
+        except OSError as exc:
+            logger.exception("NoteBase backup failed")
+            reason = "Der Datenträger ist voll." if exc.errno == errno.ENOSPC else "Der Ordner lässt sich nicht beschreiben oder die NoteBase nicht vollständig lesen."
+            # A 409 keeps the reason visible; 5xx messages are replaced by a generic text.
+            raise ConflictDomainError(f"Die Sicherung wurde nicht erstellt. {reason}", operation="backup_notebase", vault_id=str(root), internal_message=str(exc)) from exc
+        return {"created": True, "path": str(result.path), "files": result.files, "size": result.size, "skipped": result.skipped}
 
     @coordinated(mutation=True, lifecycle=True)
     def rename_notebase(self, req: NoteBaseRenameRequest) -> dict[str, Any]:

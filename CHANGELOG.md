@@ -17,6 +17,11 @@ Abschnitt der nächsten Version.
   geöffnete Notiz oder Task als PDF, mit Bildern, Tabellen, Kästchen und
   Seitenzahlen. Exportiert wird, was du gerade siehst, auch wenn du noch nicht
   gespeichert hast. Fehlt ein Bild, steht das im PDF und in der Statuszeile.
+- **NoteBase sichern**: „Datei → NoteBase sichern …“ speichert die ganze
+  NoteBase als ZIP-Datei in einen Ordner deiner Wahl. Unter Einstellungen →
+  Allgemein lässt sich das wöchentlich automatisch erledigen; die letzten 8
+  automatischen Sicherungen bleiben. Zum Zurückholen die ZIP-Datei entpacken und
+  den Ordner darin mit „NoteBase öffnen …“ öffnen.
 - Du kannst jetzt einen Obsidian-Vault oder einen Ordner mit Markdown-Dateien
   importieren (z. B. Exporte aus Joplin, Bear oder Typora). Links zwischen
   Notizen, Tags, Bilder, Anhänge und To-dos werden übernommen; dein Ordner wird

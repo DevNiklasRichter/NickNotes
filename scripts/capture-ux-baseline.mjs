@@ -2,7 +2,7 @@
 import {_electron as electron, expect as baseExpect} from '@playwright/test'
 import electronBinary from 'electron'
 import assert from 'node:assert/strict'
-import {spawn} from 'node:child_process'
+import {execFileSync, spawn} from 'node:child_process'
 import {createHash} from 'node:crypto'
 import fs from 'node:fs'
 import path from 'node:path'
@@ -39,9 +39,10 @@ const focusView = process.argv.includes('--focus')
 const quickCaptureView = process.argv.includes('--quick-capture')
 const templatesView = process.argv.includes('--templates')
 const pdfView = process.argv.includes('--pdf')
+const backupView = process.argv.includes('--backup')
 const reviewFromArg = process.argv.slice(2).find(arg => /^--review-from=\d+$/.test(arg))
 const reviewFrom = reviewFromArg ? Number(reviewFromArg.split('=')[1]) : 1
-if (process.argv.slice(2).some(arg => !['--review','--edges-only','--foundations','--menus','--tags','--graph','--editor-menus','--sidebar-menus','--suggestions','--create-dialog','--tag-matching','--settings-dialog','--filters','--properties','--tooltips','--search-commands','--writing-mode','--feedback','--inline','--whats-new','--focus','--quick-capture','--templates','--pdf'].includes(arg) && arg !== reviewFromArg)) throw new Error('Usage: npm run ux:baseline -- [--review] [--review-from=N] [--edges-only] [--foundations] [--menus] [--tags] [--graph] [--editor-menus] [--sidebar-menus] [--suggestions] [--create-dialog] [--tag-matching] [--settings-dialog] [--filters] [--properties] [--tooltips] [--search-commands] [--writing-mode] [--feedback] [--inline] [--whats-new] [--focus] [--quick-capture] [--templates] [--pdf]')
+if (process.argv.slice(2).some(arg => !['--review','--edges-only','--foundations','--menus','--tags','--graph','--editor-menus','--sidebar-menus','--suggestions','--create-dialog','--tag-matching','--settings-dialog','--filters','--properties','--tooltips','--search-commands','--writing-mode','--feedback','--inline','--whats-new','--focus','--quick-capture','--templates','--pdf','--backup'].includes(arg) && arg !== reviewFromArg)) throw new Error('Usage: npm run ux:baseline -- [--review] [--review-from=N] [--edges-only] [--foundations] [--menus] [--tags] [--graph] [--editor-menus] [--sidebar-menus] [--suggestions] [--create-dialog] [--tag-matching] [--settings-dialog] [--filters] [--properties] [--tooltips] [--search-commands] [--writing-mode] [--feedback] [--inline] [--whats-new] [--focus] [--quick-capture] [--templates] [--pdf] [--backup]')
 const input = review ? createInterface({input: process.stdin, output: process.stdout}) : null
 const report = {
   sourceCommit: null, startedAt: new Date().toISOString(),
@@ -2456,6 +2457,50 @@ async function verifyPdfExport() {
   await openNote('Arbeitsnotiz')  // the shared tail continues with this note
 }
 
+async function verifyBackup() {
+  await windowSize(1280, 800)
+  const folder = path.join(scratch, 'Sicherungen')
+  fs.mkdirSync(folder)
+  const windowsTar = path.join(process.env.SystemRoot ?? 'C:/Windows', 'System32', 'tar.exe')  // reads ZIPs, unlike GNU tar
+  const zips = () => fs.readdirSync(folder, {recursive: true}).map(String).filter(name => name.endsWith('.zip')).map(name => path.basename(name))
+  await app.evaluate(({dialog}, chosen) => {
+    globalThis.folderDialogs = 0
+    dialog.showOpenDialog = async () => {
+      globalThis.folderDialogs += 1
+      return globalThis.folderDialogs === 1 ? {canceled: true, filePaths: []} : {canceled: false, filePaths: [chosen]}
+    }
+  }, folder)
+  await openNote('Arbeitsnotiz')
+  await page.locator('.note-body-editor .cm-content').first().click()
+  await page.keyboard.press('Control+Home')
+  await page.keyboard.type('Noch ungesichert. ')
+  await runPaletteCommand('NoteBase sichern …')
+  await expect.poll(() => app.evaluate(() => globalThis.folderDialogs)).toBe(1)
+  assert.deepEqual(zips(), [], 'Cancelling the folder dialog writes nothing')
+  await runPaletteCommand('NoteBase sichern …')
+  await expect(page.locator('.status-bar')).toContainText('NoteBase gesichert:')
+  assert.equal(zips().length, 1)
+  const [manual] = zips()
+  assert.ok(!manual.includes('automatisch'))
+  const zipPath = path.join(folder, fs.readdirSync(folder)[0], manual)
+  const listing = execFileSync(windowsTar, ['-tf', zipPath], {encoding: 'utf8'})
+  assert.ok(listing.includes('/.system/config.json') && listing.includes('Arbeitsnotiz.md'), 'The ZIP holds notes and settings')
+  const inner = listing.split(/\r?\n/).find(name => name.endsWith('Arbeitsnotiz.md'))
+  assert.ok(execFileSync(windowsTar, ['-xOf', zipPath, inner], {encoding: 'utf8'}).includes('Noch ungesichert.'), 'Open changes are saved first')
+  await page.locator('.activity-rail').getByRole('button', {name: 'Einstellungen', exact: true}).click()
+  const dialog = page.getByRole('dialog', {name: 'Einstellungen', exact: true})
+  await expect(dialog.getByText(folder, {exact: true})).toBeVisible()
+  await expect(dialog.getByRole('checkbox', {name: /Wöchentlich automatisch sichern/})).toBeEnabled()
+  await dialog.getByRole('checkbox', {name: /Wöchentlich automatisch sichern/}).scrollIntoViewIfNeeded()
+  await capture('backup-settings', 'Backup folder and weekly backup in the settings')
+  // The manual backup is minutes old, so none is due; without it the switch makes the first one at once.
+  fs.rmSync(zipPath)
+  await dialog.getByRole('checkbox', {name: /Wöchentlich automatisch sichern/}).check()
+  await expect.poll(() => zips().filter(name => name.includes('(automatisch)')).length).toBe(1)
+  await page.getByRole('button', {name: 'Einstellungen schließen'}).click()
+  report.checks.backup = true
+}
+
 async function verifyTemplates() {
   await windowSize(1280, 800)
   await theme('light')
@@ -2882,6 +2927,7 @@ try {
     if (quickCaptureView) await verifyQuickCapture()
     if (templatesView) await verifyTemplates()
     if (pdfView) await verifyPdfExport()
+    if (backupView) await verifyBackup()
 
     await page.locator('.note-body-editor .cm-content').first().click()
     await page.keyboard.press('Control+o')
