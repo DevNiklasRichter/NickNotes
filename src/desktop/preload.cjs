@@ -5,6 +5,7 @@ contextBridge.exposeInMainWorld('nicknotes', {
   startupMark: (event) => ipcRenderer.send('startup:mark',event),
   selectDirectory: () => ipcRenderer.invoke('dialog:selectDirectory'),
   selectImportSources: () => ipcRenderer.invoke('dialog:selectImportSources'),
+  exportPdf: (payload) => ipcRenderer.invoke('note:exportPdf', payload),
   getBackendUrl: () => ipcRenderer.invoke('backend:url'),
   getBackendToken: () => ipcRenderer.invoke('backend:token'),
   getBackendStatus: () => ipcRenderer.invoke('backend:status'),

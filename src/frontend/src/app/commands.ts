@@ -11,6 +11,7 @@ export const COMMANDS = [
   {id:'save', label:'Speichern', group:'Datei', shortcut:'Mod+S'},
   {id:'saveAll', label:'Alle speichern', group:'Datei', shortcut:'Mod+Shift+S'},
   {id:'saveAsTemplate', label:'Als Vorlage speichern …', group:'Datei'},
+  {id:'exportPdf', label:'Als PDF exportieren …', group:'Datei'},
   {id:'deleteNote', label:'Aktuelle Datei löschen …', group:'Datei', shortcut:'Mod+Shift+Delete'},
   {id:'closeTab', label:'Aktive Ansicht schließen', group:'Datei', shortcut:'Mod+W', aliases:['Mod+F4']},
   {id:'settings', label:'Einstellungen …', group:'Datei', shortcut:'Mod+,'},

@@ -450,6 +450,15 @@ Update-Neustarts schliessen regulaer. Die App setzt unter Windows ihre
 AppUserModelID (`local.nicknotes.desktop`, wie `appId`), damit Benachrichtigungen
 erscheinen.
 
+**PDF-Export.** `editor/noteHtml.ts` wandelt die aktive Notiz mit dem Markdown-Parser
+des Editors (`@lezer/markdown`, dazu Wiki-Links, Tags und Bildgroessen) in eine
+eigenstaendige HTML-Seite um; `app/notePdfExport.ts` bettet die Bilder als
+Data-URLs ein. HTML aus Notizen wird maskiert, Links bleiben nur fuer Web und
+Mail. Der Hauptprozess (`pdf-export.mjs`, IPC `note:exportPdf`) fragt den
+Speicherort ab und druckt die Seite in einem verborgenen Fenster ohne JavaScript,
+Preload und Netzwerk (eigene fluechtige Session, CSP `default-src 'none'`). Der
+Renderer kann keinen Zielpfad vorgeben. Pruefung: `ux:baseline -- --pdf`.
+
 `update-service.mjs` koordiniert ausschliesslich veroeffentlichte stabile
 Updates im Hauptprozess. Download und Installation sind getrennte
 Benutzeraktionen; vor der Installation wird ueber den Close-Guard gespeichert.

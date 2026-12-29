@@ -456,7 +456,7 @@ function createEqualMarkdownTableColumnWidths(columnCount: number): number[] {
   return Array.from({ length: safeColumnCount }, () => 100 / safeColumnCount)
 }
 
-function normalizeMarkdownTableColumnWidths(widths: readonly number[], columnCount: number): number[] {
+export function normalizeMarkdownTableColumnWidths(widths: readonly number[], columnCount: number): number[] {
   const safeColumnCount = Math.max(1, columnCount)
   if (widths.length !== safeColumnCount || widths.some((width) => !Number.isFinite(width) || width <= 0)) {
     return createEqualMarkdownTableColumnWidths(safeColumnCount)
@@ -478,7 +478,7 @@ function formatMarkdownTableColumnWidths(widths: readonly number[], columnCount:
   return rounded.map((width) => `${width.toFixed(1)}%`).join(', ')
 }
 
-function parseMarkdownTableWidthComment(lineText: string): number[] | null {
+export function parseMarkdownTableWidthComment(lineText: string): number[] | null {
   const match = MARKDOWN_TABLE_WIDTHS_COMMENT_PATTERN.exec(lineText)
   if (!match) {
     return null
@@ -748,6 +748,7 @@ class MarkdownTableWidget extends WidgetType {
     const draftRows = normalizeMarkdownTableRows(draftHeaders, this.rows)
     const draftColumnWidths = normalizeMarkdownTableColumnWidths(this.columnWidths, columnCount)
     let persistColumnWidths = this.hasColumnWidths
+    const untouchedMarkdown = serializeMarkdownTable(draftHeaders, draftRows, draftColumnWidths, persistColumnWidths)
     let suppressBlurCommit = false
 
     const colgroup = document.createElement('colgroup')
@@ -778,7 +779,8 @@ class MarkdownTableWidget extends WidgetType {
       const nextMarkdown = serializeMarkdownTable(draftHeaders, draftRows, draftColumnWidths, persistColumnWidths)
       const currentMarkdown = view.state.doc.sliceString(this.from, this.to)
       const requestedAnchor = typeof selectionAnchor === 'number' ? Math.max(0, Math.min(selectionAnchor, view.state.doc.length)) : null
-      if (nextMarkdown === currentMarkdown) {
+      // An unedited table keeps its source: rewriting would drop alignment (`---:`) and the author's spacing.
+      if (nextMarkdown === currentMarkdown || nextMarkdown === untouchedMarkdown) {
         if (requestedAnchor !== null) {
           view.dispatch({
             selection: { anchor: requestedAnchor, head: requestedAnchor },
@@ -1316,7 +1318,7 @@ function parseInlineTagsInLine(lineText: string, lineFrom: number): ParsedInline
   return matches
 }
 
-function extractMarkdownTarget(rawTarget: string): string {
+export function extractMarkdownTarget(rawTarget: string): string {
   const clean = rawTarget.trim()
   if (!clean) {
     return ''
@@ -1343,7 +1345,7 @@ function clampImageDimension(value: number): number {
   return Math.max(80, Math.min(2400, Math.round(value)))
 }
 
-function parseImageSizeAttributes(rawAttributes: string | undefined): { width: number | null; height: number | null } {
+export function parseImageSizeAttributes(rawAttributes: string | undefined): { width: number | null; height: number | null } {
   const input = (rawAttributes ?? '').trim()
   if (!input) {
     return { width: null, height: null }
@@ -1444,7 +1446,7 @@ function parseWikiLinksInLine(lineText: string, lineFrom: number): ParsedWikiLin
   return matches
 }
 
-function getWikiLinkDisplayText(raw: string, target: string): string {
+export function getWikiLinkDisplayText(raw: string, target: string): string {
   const pipeIndex = raw.indexOf('|')
   if (pipeIndex >= 0) {
     const alias = raw.slice(pipeIndex + 1).trim()
@@ -1587,8 +1589,8 @@ function resolveLinkRanges(linkNode: { firstChild: SyntaxLikeNode | null }): {
   return { firstMark, secondMark, urlRange }
 }
 
-const TODO_METADATA_PATTERN = /\s+<!-- nn:todo created=[^ ]*(?: completed=[^ ]*)? -->\s+\^[A-Za-z0-9_-]+(?:\s+<!-- nn:todo:promoted:[^>]+ -->)?\s*$/
-const TODO_LINE_PATTERN = /^\s*[-+*]\s+\[( |x|X)\]\s/
+export const TODO_METADATA_PATTERN = /\s+<!-- nn:todo created=[^ ]*(?: completed=[^ ]*)? -->\s+\^[A-Za-z0-9_-]+(?:\s+<!-- nn:todo:promoted:[^>]+ -->)?\s*$/
+export const TODO_LINE_PATTERN = /^\s*[-+*]\s+\[( |x|X)\]\s/
 
 // Geschuetzter Bereich der Metadaten: ab dem letzten Leerzeichen vor `<!--` bis Zeilenende.
 // Davor getippte Zeichen (auch Leerzeichen) bleiben normaler Text, und es bleibt immer ein Trenner stehen.
@@ -2277,7 +2279,7 @@ function findLinkUrlFromPointerEvent(view: EditorView, event: MouseEvent | Point
   return (findMarkdownLinkUrlAtPosition(view.state, position) ?? findLinkUrlAtPosition(view.state, position) ?? '').trim()
 }
 
-function normalizeExternalUrl(rawUrl: string): string {
+export function normalizeExternalUrl(rawUrl: string): string {
   const cleanUrl = rawUrl.trim()
   if (/^(https?:\/\/|mailto:|file:\/\/)/i.test(cleanUrl)) {
     return cleanUrl
@@ -2361,7 +2363,7 @@ function openWikiLinkFromPointerEvent(
   return true
 }
 
-function normalizeWikiLinkTarget(raw: string): string {
+export function normalizeWikiLinkTarget(raw: string): string {
   let clean = raw.trim()
   if (!clean) {
     return ''

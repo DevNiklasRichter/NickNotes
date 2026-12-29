@@ -11,6 +11,18 @@ Abschnitt der nächsten Version.
 
 ## [Unreleased]
 
+### Neu
+
+- **Als PDF exportieren**: „Datei → Als PDF exportieren …“ speichert die
+  geöffnete Notiz oder Task als PDF, mit Bildern, Tabellen, Kästchen und
+  Seitenzahlen. Exportiert wird, was du gerade siehst, auch wenn du noch nicht
+  gespeichert hast. Fehlt ein Bild, steht das im PDF und in der Statuszeile.
+
+### Behoben
+
+- Tabellen behalten beim Speichern ihre Spaltenausrichtung und Schreibweise,
+  solange du sie nicht bearbeitest.
+
 ## [2.1.0-rc.9] - 2026-12-29
 
 ### Neu
