@@ -186,6 +186,12 @@ class OneNoteConverterTests(unittest.TestCase):
         converted = _PageConverter(page("", "A", outline(0, element(content))), self.media).convert()
         self.assertEqual((converted.assets, converted.missing_media), ([], 1))
 
+    def test_formulas_become_readable_text_with_a_message(self) -> None:
+        content = text({"text": "\ufdd0a\ufdeeb\ufdef=c"})
+        converted = _PageConverter(page("", "A", outline(0, element(content))), self.media).convert()
+        self.assertEqual(converted.body.strip(), "(a; b)=c")
+        self.assertTrue(any("Formeln" in message for message in converted.messages))
+
     def test_section_links_are_not_turned_into_page_links(self) -> None:
         self.assertEqual(_onenote_wiki_target_from_href("onenote:Abschnitt.one#section-id={1-2}&end"), "")
         self.assertEqual(_onenote_wiki_target_from_href("onenote:https://d.docs.live.net/x/Notizbuch/A.one#C%2B%2B%20Tipps&section-id={1}&page-id={2}&end"), "C++ Tipps")
@@ -265,6 +271,15 @@ class OneNoteImportTests(unittest.TestCase):
         self.assertTrue(any("Freihandelement" in warning for warning in result["warnings"]))
         report = json.loads((self.vault_path / result["reportPath"]).read_text(encoding="utf-8"))
         self.assertEqual(report["result"]["importedNotes"], 2)
+
+    def test_links_find_a_page_by_the_shortened_title_onenote_writes(self) -> None:
+        title = "Tipps: Bäume für besonders eindrucksvolle Aufnahmen in der Landschaft?"
+        unknown_id = "{44444444-4444-4444-4444-444444444444}"
+        link = {"text": "Tipps", "link": onenote_link(title.replace(":", "").replace("?", ""), unknown_id)}
+        self.sections["Weiteres"] = [page(SECOND_PAGE_ID, title), page("{55555555-5555-5555-5555-555555555555}", "Start", outline(0, element(text(link))))]
+        self.run_import()
+        _meta, body = self.note("Notizbuch/Weiteres/Start")
+        self.assertIn("[[Import/Notizbuch/Weiteres/Tipps", body)
 
     def test_reimport_skips_pages_that_are_already_in_the_notebase(self) -> None:
         self.run_import()

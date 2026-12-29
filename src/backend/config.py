@@ -48,4 +48,6 @@ ONENOTE_READER = Path(
     )
 )
 ONENOTE_IMPORT_TIMEOUT_SECONDS = 600  # per section
+# The CAB library starts over for every file of a .onepkg, so large packages take disproportionately long.
+ONENOTE_IMPORT_UNPACK_TIMEOUT_SECONDS = 3600
 ONENOTE_IMPORT_MAX_OUTPUT_BYTES = 1024 * 1024

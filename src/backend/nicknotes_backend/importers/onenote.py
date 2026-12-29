@@ -65,6 +65,10 @@ _TODO_TAG_NAME_PATTERN = re.compile(r"to ?do|aufgabe|erledigen", re.IGNORECASE)
 _PAGE_ID_PATTERN = re.compile(r"page-id=(\{[0-9a-f-]+\})", re.IGNORECASE)
 _GUID_PATTERN = re.compile(r"\{[0-9A-F-]+\}")
 _GENERATED_ALT_TEXT_PATTERN = re.compile(r"^(computergenerierter alternativtext|machine generated alternative text)", re.IGNORECASE)
+# OneNote keeps formulas as plain text with these three marks around and between the parts.
+_FORMULA_MARKS = str.maketrans({"\ufdd0": "(", "\ufdee": "; ", "\ufdef": ")"})
+# Characters OneNote leaves out of the page title in a link.
+_NOT_IN_LINK_TITLES = re.compile(r'[\\/:*?"<>|#%&]')
 _HEADING_LEVELS = {f"h{level}": level for level in range(1, 7)}
 _QUOTE_STYLES = {"blockquote", "cite"}
 _MISSING_READER_MESSAGE = (
@@ -164,7 +168,8 @@ class OneNoteReader:
             self._pages.setdefault(source_id, page)
             folder = tuple(part for part in (page.notebook, *page.section_parts) if part)
             heads.append(NoteHead(source_id, page.title, folder, persistent=persistent))
-            for key in (page.title, safe_path_token(self.vault, page.title, "OneNote")):
+            link_title = " ".join(_NOT_IN_LINK_TITLES.sub("", page.title).split())
+            for key in (page.title, safe_path_token(self.vault, page.title, "OneNote"), link_title):
                 clean = normalize_wiki_compare(key)
                 if not clean or clean in ambiguous:
                     continue
@@ -237,7 +242,10 @@ class OneNoteReader:
         if suffix == ".onepkg":
             completed = self._run("unpack", source, work)
             if completed is None or completed.returncode != 0:
-                raise ImportValidationError("import.invalid_archive", "Das OneNote-Paket ist beschädigt oder zu groß.")
+                raise ImportValidationError(
+                    "import.invalid_archive",
+                    "Das OneNote-Paket ist beschädigt oder zu groß. Alternativ das Notizbuch als ZIP von OneDrive laden.",
+                )
         else:
             _extract_zip(source, work)
 
@@ -266,7 +274,7 @@ class OneNoteReader:
                 [str(config.ONENOTE_READER), command, str(source), str(output)],
                 output,
                 self.vault.vault_path,
-                config.ONENOTE_IMPORT_TIMEOUT_SECONDS,
+                config.ONENOTE_IMPORT_UNPACK_TIMEOUT_SECONDS if command == "unpack" else config.ONENOTE_IMPORT_TIMEOUT_SECONDS,
                 config.ONENOTE_IMPORT_MAX_OUTPUT_BYTES,
                 max_disk=_MAX_TOTAL_BYTES,
             )
@@ -422,6 +430,7 @@ class _PageConverter:
         self.messages: list[str] = []
         self.ink_count = 0
         self.unknown_count = 0
+        self.has_formulas = False
         self.missing_media = 0
         self.images = 0
         self.in_cell = False
@@ -434,6 +443,8 @@ class _PageConverter:
             self.messages.append(f"{self.ink_count} Freihandelement(e) (Zeichnungen, Handschrift) wurden nicht übernommen.")
         if self.unknown_count:
             self.messages.append(f"{self.unknown_count} Element(e) unbekannter Art wurden nicht übernommen.")
+        if self.has_formulas:
+            self.messages.append("Formeln wurden als einfacher Text übernommen, ohne Brüche und Hochstellung.")
         created = _moment(self.page.get("created"))
         level = self.page.get("level")
         return _ConvertedPage(
@@ -573,7 +584,10 @@ class _PageConverter:
                 if not links or links[-1] != href:
                     links.append(str(href))
                 link = len(links) - 1
-            runs.append(Run(str(raw.get("text") or ""), frozenset(traits), link))
+            text = str(raw.get("text") or "")
+            plain = text.translate(_FORMULA_MARKS)
+            self.has_formulas = self.has_formulas or plain != text
+            runs.append(Run(plain, frozenset(traits), link))
         parts: list[str] = []
         for link, group in groupby(runs, key=lambda run: run.link):
             if link is None:

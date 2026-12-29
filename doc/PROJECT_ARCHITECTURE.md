@@ -263,7 +263,8 @@ zusaetzliche Felder `onenote_notebook`, `onenote_section`, `onenote_page_id`
 ueber OneNote Desktop werden daran erkannt) und `onenote_page_level`
 (Unterseiten). OneNote-Aufgaben werden To-dos (als Erstellzeit dient die der
 Seite, eine eigene kennt die Datei nicht), andere OneNote-Kategorien
-Inline-Tags `{tag:onenote/...}` in der Gruppe `onenote`.
+Inline-Tags `{tag:onenote/...}` in der Gruppe `onenote`. Formeln werden vereinfachter
+Klartext mit Hinweis im Ergebnis.
 
 Bauen: `npm run build:onenote-reader` (Rust, Version in
 `src/onenote-reader/rust-toolchain.toml`); im Paket liegt die EXE neben dem
