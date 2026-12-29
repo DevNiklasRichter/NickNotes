@@ -5,10 +5,11 @@ from typing import Any
 
 from .markdown import MarkdownReader
 from .model import ImportReader, ProgressCallback
+from .notion import NotionReader
 from .onenote import OneNoteReader
 from ..vault import VaultManager
 
-READERS = {reader.kind: reader for reader in (MarkdownReader, OneNoteReader)}
+READERS = {reader.kind: reader for reader in (MarkdownReader, NotionReader, OneNoteReader)}
 
 
 def create_reader(

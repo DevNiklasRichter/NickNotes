@@ -1779,7 +1779,7 @@ export interface components {
              * Kind
              * @enum {string}
              */
-            kind: "markdown" | "onenote";
+            kind: "markdown" | "notion" | "onenote";
             /** Sourcepaths */
             sourcePaths?: string[];
             /**
@@ -1787,7 +1787,8 @@ export interface components {
              * @default
              */
             targetFolder: string;
-            options?: components["schemas"]["NoImportOptions"];
+            /** Options */
+            options?: components["schemas"]["NotionImportOptions"] | components["schemas"]["NoImportOptions"];
         };
         /** ImportResponse */
         ImportResponse: {
@@ -2340,6 +2341,14 @@ export interface components {
             repeatTask: components["schemas"]["RepeatTaskResponse"] | null;
         } & {
             [key: string]: unknown;
+        };
+        /** NotionImportOptions */
+        NotionImportOptions: {
+            /**
+             * Tagsfromselects
+             * @default true
+             */
+            tagsFromSelects: boolean;
         };
         /** OperationStatusResponse */
         OperationStatusResponse: {
