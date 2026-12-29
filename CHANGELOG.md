@@ -11,6 +11,8 @@ Abschnitt der nächsten Version.
 
 ## [Unreleased]
 
+## [2.1.0-rc.9] - 2026-12-29
+
 ### Neu
 
 - NickNotes wird zusätzlich als Paket für den Microsoft Store gebaut. Diese
