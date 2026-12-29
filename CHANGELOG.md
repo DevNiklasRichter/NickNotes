@@ -11,6 +11,8 @@ Abschnitt der nächsten Version.
 
 ## [Unreleased]
 
+## [2.1.0-rc.10] - 2026-12-29
+
 ### Neu
 
 - **Als PDF exportieren**: „Datei → Als PDF exportieren …“ speichert die
