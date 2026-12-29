@@ -86,6 +86,7 @@ class KeepReader:
         self._heads: dict[str, _Head] = {}
         self._by_name: dict[str, list[SourceEntry]] = {}  # lowercase file name -> attachments
         self._by_stem: dict[str, list[SourceEntry]] = {}  # lowercase path without extension
+        self._keep_folders: set[str] = set()
 
     def check_ready(self) -> None:
         self._sources()
@@ -148,7 +149,7 @@ class KeepReader:
                 self._by_stem.setdefault(posixpath.splitext(lower)[0], []).append(entry)
 
         found: dict[str, dict[bytes, _Head]] = {}  # file name and creation time -> content hash -> note
-        keep_folders: set[str] = set()
+        keep_folders = self._keep_folders = set()
         broken: list[tuple[SourceEntry, str]] = []
         trashed: set[tuple[str, bytes]] = set()
         for index, entry in enumerate(candidates, start=1):
@@ -202,6 +203,8 @@ class KeepReader:
     def _attachment(self, note: SourceEntry, path: str) -> SourceEntry | None:
         """By file name, then with the other spelling of the extension; the folder of the note wins.
 
+        Elsewhere only a Keep folder counts: a Takeout may hold pictures of the same name from other services.
+
         Last, the one file next to the note that differs only in its extension.
         """
         name = posixpath.basename(path.replace("\\", "/")).lower()
@@ -210,7 +213,10 @@ class KeepReader:
         for candidate in (name, *(stem + other for other in _SAME_EXTENSIONS.get(suffix, ()))):
             entries = self._by_name.get(candidate)
             if entries:
-                return next((entry for entry in entries if posixpath.dirname(entry.name) == folder), entries[0])
+                same = [entry for entry in entries if posixpath.dirname(entry.name) == folder]
+                same = same or [entry for entry in entries if posixpath.dirname(entry.name) in self._keep_folders]
+                if same:
+                    return same[0]
         beside = self._by_stem.get(posixpath.join(folder, stem).lower(), [])
         return beside[0] if len(beside) == 1 else None
 

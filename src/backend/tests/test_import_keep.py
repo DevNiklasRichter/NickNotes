@@ -210,6 +210,13 @@ class KeepImportTests(unittest.TestCase):
         self.assertIn("/.media/Ziel/B/bild.jpg", self.note("B")[1])
         self.assertTrue(any("„gross.png“ ist größer als" in item for item in result["warnings"]))
 
+    def test_attachment_from_another_service_is_not_taken(self) -> None:
+        picture = [{"filePath": "urlaub.jpg", "mimetype": "image/jpeg"}]
+        self.zip("a", {"Takeout/Keep/A.json": keep("A", attachments=picture), "Takeout/Fotos/urlaub.jpg": b"fremd"})
+        self.assertEqual(self.preview()["attachments"], 0)
+        self.run_import()
+        self.assertIn("*(Anhang fehlt: urlaub.jpg)*", self.note("A")[1])
+
     def test_ids_do_not_depend_on_parts_language_or_order(self) -> None:
         one = keep("Eins", textContent="1")
         two = keep("Zwei", created=CREATED + 1, textContent="2")
