@@ -119,7 +119,7 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/imports/onenote/preview": {
+    "/imports/preview": {
         parameters: {
             query?: never;
             header?: never;
@@ -128,15 +128,15 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Preview Onenote Import */
-        post: operations["preview_onenote_import_imports_onenote_preview_post"];
+        /** Preview Import */
+        post: operations["preview_import_imports_preview_post"];
         delete?: never;
         options?: never;
         head?: never;
         patch?: never;
         trace?: never;
     };
-    "/imports/onenote/start": {
+    "/imports/start": {
         parameters: {
             query?: never;
             header?: never;
@@ -145,23 +145,23 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Start Onenote Import */
-        post: operations["start_onenote_import_imports_onenote_start_post"];
+        /** Start Import */
+        post: operations["start_import_imports_start_post"];
         delete?: never;
         options?: never;
         head?: never;
         patch?: never;
         trace?: never;
     };
-    "/imports/onenote/status": {
+    "/imports/status": {
         parameters: {
             query?: never;
             header?: never;
             path?: never;
             cookie?: never;
         };
-        /** Get Onenote Import Status */
-        get: operations["get_onenote_import_status_imports_onenote_status_get"];
+        /** Get Import Status */
+        get: operations["get_import_status_imports_status_get"];
         put?: never;
         post?: never;
         delete?: never;
@@ -1741,6 +1741,180 @@ export interface components {
             /** Detail */
             detail?: components["schemas"]["ValidationError"][];
         };
+        /** ImportPreviewResponse */
+        ImportPreviewResponse: {
+            /** Sources */
+            sources: string[];
+            /**
+             * Notes
+             * @default null
+             */
+            notes: number | null;
+            /**
+             * Attachments
+             * @default null
+             */
+            attachments: number | null;
+            /**
+             * Tags
+             * @default null
+             */
+            tags: number | null;
+            /** Warnings */
+            warnings: string[];
+        } & {
+            [key: string]: unknown;
+        };
+        /**
+         * ImportRequest
+         * @description One import source kind; `options` is validated per kind.
+         */
+        ImportRequest: {
+            /**
+             * Kind
+             * @constant
+             */
+            kind: "onenote";
+            /** Sourcepaths */
+            sourcePaths?: string[];
+            /**
+             * Targetfolder
+             * @default
+             */
+            targetFolder: string;
+            options?: components["schemas"]["OneNoteImportOptions"];
+        };
+        /** ImportResponse */
+        ImportResponse: {
+            counts: components["schemas"]["VaultCounts"];
+            /** Taggroups */
+            tagGroups: {
+                [key: string]: unknown;
+            }[];
+            /** Groups */
+            groups: {
+                [key: string]: unknown;
+            }[];
+            /** Graphstatus */
+            graphStatus: {
+                [key: string]: unknown;
+            };
+            import: components["schemas"]["ImportSummary"];
+            /** Indexed */
+            indexed: {
+                [key: string]: unknown;
+            };
+        } & {
+            [key: string]: unknown;
+        };
+        /** ImportStatusResponse */
+        ImportStatusResponse: {
+            /**
+             * Active
+             * @default false
+             */
+            active: boolean;
+            /**
+             * Done
+             * @default false
+             */
+            done: boolean;
+            /**
+             * Error
+             * @default null
+             */
+            error: string | null;
+            /**
+             * Errorcode
+             * @default null
+             */
+            errorCode: string | null;
+            /**
+             * Errordetails
+             * @default null
+             */
+            errorDetails: {
+                [key: string]: unknown;
+            } | null;
+            /**
+             * Phase
+             * @default
+             */
+            phase: string;
+            /**
+             * Processed
+             * @default 0
+             */
+            processed: number;
+            /**
+             * Total
+             * @default 0
+             */
+            total: number;
+            /**
+             * Currentpath
+             * @default null
+             */
+            currentPath: string | null;
+            /**
+             * Result
+             * @default null
+             */
+            result: {
+                [key: string]: unknown;
+            } | null;
+            /**
+             * Startedat
+             * @default 0
+             */
+            startedAt: number;
+            /**
+             * Finishedat
+             * @default null
+             */
+            finishedAt: number | null;
+        } & {
+            [key: string]: unknown;
+        };
+        /** ImportSummary */
+        ImportSummary: {
+            /**
+             * Importednotes
+             * @default 0
+             */
+            importedNotes: number;
+            /**
+             * Skippednotes
+             * @default 0
+             */
+            skippedNotes: number;
+            /**
+             * Skippedduplicates
+             * @default 0
+             */
+            skippedDuplicates: number;
+            /**
+             * Mediafiles
+             * @default 0
+             */
+            mediaFiles: number;
+            /** Warnings */
+            warnings?: string[];
+            /** Creatednotes */
+            createdNotes?: string[];
+            /**
+             * Reportpath
+             * @default
+             */
+            reportPath: string;
+            /**
+             * Targetfolder
+             * @default
+             */
+            targetFolder: string;
+        } & {
+            [key: string]: unknown;
+        };
         /** LinkRewriteResponse */
         LinkRewriteResponse: {
             /**
@@ -2157,152 +2331,11 @@ export interface components {
         } & {
             [key: string]: unknown;
         };
-        /** OneNoteImportPreviewRequest */
-        OneNoteImportPreviewRequest: {
-            /** Sourcepaths */
-            sourcePaths?: string[];
-        };
-        /** OneNoteImportPreviewResponse */
-        OneNoteImportPreviewResponse: {
-            /**
-             * Notebooks
-             * @default 0
-             */
-            notebooks: number;
-            /**
-             * Sections
-             * @default 0
-             */
-            sections: number;
-            /**
-             * Pages
-             * @default 0
-             */
-            pages: number;
-            /**
-             * Mediacandidates
-             * @default 0
-             */
-            mediaCandidates: number;
-            /**
-             * Unsupportedfiles
-             * @default 0
-             */
-            unsupportedFiles: number;
-            /** Warnings */
-            warnings: string[];
-            /** Pagespreview */
-            pagesPreview: {
-                [key: string]: unknown;
-            }[];
-        } & {
-            [key: string]: unknown;
-        };
-        /** OneNoteImportRequest */
-        OneNoteImportRequest: {
-            /** Sourcepaths */
-            sourcePaths?: string[];
-            /**
-             * Targetfolder
-             * @default
-             */
-            targetFolder: string;
-        };
-        /** OneNoteImportResponse */
-        OneNoteImportResponse: {
-            counts: components["schemas"]["VaultCounts"];
-            /** Taggroups */
-            tagGroups: {
-                [key: string]: unknown;
-            }[];
-            /** Groups */
-            groups: {
-                [key: string]: unknown;
-            }[];
-            /** Graphstatus */
-            graphStatus: {
-                [key: string]: unknown;
-            };
-            /** Import */
-            import: {
-                [key: string]: unknown;
-            };
-            /** Indexed */
-            indexed: {
-                [key: string]: unknown;
-            };
-        } & {
-            [key: string]: unknown;
-        };
-        /** OneNoteImportStatusResponse */
-        OneNoteImportStatusResponse: {
-            /**
-             * Active
-             * @default false
-             */
-            active: boolean;
-            /**
-             * Done
-             * @default false
-             */
-            done: boolean;
-            /**
-             * Error
-             * @default null
-             */
-            error: string | null;
-            /**
-             * Errorcode
-             * @default null
-             */
-            errorCode: string | null;
-            /**
-             * Errordetails
-             * @default null
-             */
-            errorDetails: {
-                [key: string]: unknown;
-            } | null;
-            /**
-             * Phase
-             * @default
-             */
-            phase: string;
-            /**
-             * Processed
-             * @default 0
-             */
-            processed: number;
-            /**
-             * Total
-             * @default 0
-             */
-            total: number;
-            /**
-             * Currentpath
-             * @default null
-             */
-            currentPath: string | null;
-            /**
-             * Result
-             * @default null
-             */
-            result: {
-                [key: string]: unknown;
-            } | null;
-            /**
-             * Startedat
-             * @default 0
-             */
-            startedAt: number;
-            /**
-             * Finishedat
-             * @default null
-             */
-            finishedAt: number | null;
-        } & {
-            [key: string]: unknown;
-        };
+        /**
+         * OneNoteImportOptions
+         * @description OneNote has no options yet.
+         */
+        OneNoteImportOptions: Record<string, never>;
         /** OperationStatusResponse */
         OperationStatusResponse: {
             /**
@@ -3642,7 +3675,7 @@ export interface operations {
             };
         };
     };
-    preview_onenote_import_imports_onenote_preview_post: {
+    preview_import_imports_preview_post: {
         parameters: {
             query?: never;
             header?: never;
@@ -3651,7 +3684,7 @@ export interface operations {
         };
         requestBody: {
             content: {
-                "application/json": components["schemas"]["OneNoteImportPreviewRequest"];
+                "application/json": components["schemas"]["ImportRequest"];
             };
         };
         responses: {
@@ -3661,7 +3694,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["OneNoteImportPreviewResponse"];
+                    "application/json": components["schemas"]["ImportPreviewResponse"];
                 };
             };
             /** @description Validation Error */
@@ -3675,7 +3708,7 @@ export interface operations {
             };
         };
     };
-    start_onenote_import_imports_onenote_start_post: {
+    start_import_imports_start_post: {
         parameters: {
             query?: never;
             header?: never;
@@ -3684,7 +3717,7 @@ export interface operations {
         };
         requestBody: {
             content: {
-                "application/json": components["schemas"]["OneNoteImportRequest"];
+                "application/json": components["schemas"]["ImportRequest"];
             };
         };
         responses: {
@@ -3694,7 +3727,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["OneNoteImportResponse"];
+                    "application/json": components["schemas"]["ImportResponse"];
                 };
             };
             /** @description Validation Error */
@@ -3708,7 +3741,7 @@ export interface operations {
             };
         };
     };
-    get_onenote_import_status_imports_onenote_status_get: {
+    get_import_status_imports_status_get: {
         parameters: {
             query?: never;
             header?: never;
@@ -3723,7 +3756,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["OneNoteImportStatusResponse"];
+                    "application/json": components["schemas"]["ImportStatusResponse"];
                 };
             };
         };

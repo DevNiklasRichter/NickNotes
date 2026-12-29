@@ -1,0 +1,231 @@
+import { useEffect, useState } from 'react';
+import { apiRequest } from '../app/AppShared';
+import type { ImportPreviewResponse, ImportResponse, ImportStatusResponse } from '../contracts/apiContracts';
+
+export type ImportOperation = 'picker' | 'preview' | 'import' | null;
+
+/** Only finished sources are listed; each needs a reader in the backend and a file dialog entry in main.mjs. */
+const IMPORT_SOURCES = [
+    {
+        kind: 'onenote',
+        name: 'OneNote',
+        unit: 'Seiten',
+        description: 'Notizbücher als OneNote-Paket (.onepkg). Benötigt OneNote Desktop auf diesem Rechner.',
+        steps: [
+            'In OneNote für Windows „Datei → Exportieren → Notizbuch“ wählen.',
+            'Als Format „OneNote-Paket (*.onepkg)“ speichern.',
+            'Die Datei hier auswählen.',
+        ],
+        fileHint: '.onepkg-Datei',
+        confirm: 'Der Import von .onepkg-Dateien benötigt OneNote Desktop. OneNote kann während des Imports sichtbar geöffnet werden. Import fortsetzen?',
+        preparing: 'OneNote bereitet die Seiten vor ...',
+    },
+] as const;
+
+type ImportSource = (typeof IMPORT_SOURCES)[number];
+
+type ImportPanelProps = {
+    hidden: boolean;
+    backendUrl: string;
+    vaultLoaded: boolean;
+    operation: ImportOperation;
+    onOperationChange: (operation: ImportOperation) => void;
+    /** True while another action of the settings dialog blocks a new import step. */
+    isBlocked: () => boolean;
+    onImportComplete: (response: ImportResponse, sourceName: string) => void;
+    onShowImported: (notePath: string) => void;
+};
+
+const errorText = (caught: unknown): string => (caught instanceof Error && caught.message) || 'Unbekannter Fehler.';
+
+export function ImportPanel({ hidden, backendUrl, vaultLoaded, operation, onOperationChange, isBlocked, onImportComplete, onShowImported }: ImportPanelProps) {
+    const [source, setSource] = useState<ImportSource>(IMPORT_SOURCES[0]);
+    const [sourcePaths, setSourcePaths] = useState<string[]>([]);
+    const [targetFolder, setTargetFolder] = useState<string>(IMPORT_SOURCES[0].name);
+    const [preview, setPreview] = useState<ImportPreviewResponse | null>(null);
+    const [status, setStatus] = useState<ImportStatusResponse | null>(null);
+    const [result, setResult] = useState<ImportResponse['import'] | null>(null);
+    const [error, setError] = useState('');
+    const pending = operation !== null;
+    const locked = !vaultLoaded || pending;
+
+    useEffect(() => {
+        if (operation !== 'import') return;
+        let cancelled = false;
+        const poll = async () => {
+            try {
+                const next = await apiRequest<ImportStatusResponse>(backendUrl, '/imports/status');
+                if (!cancelled) setStatus(next);
+            } catch {
+                // The import request itself reports the error; polling only feeds the progress bar.
+            }
+        };
+        void poll();
+        const timer = window.setInterval(() => void poll(), 500);
+        return () => {
+            cancelled = true;
+            window.clearInterval(timer);
+        };
+    }, [backendUrl, operation]);
+
+    const reset = () => {
+        setPreview(null);
+        setStatus(null);
+        setResult(null);
+        setError('');
+    };
+    const selectSource = (next: ImportSource) => {
+        if (next.kind === source.kind) return;
+        setSource(next);
+        setSourcePaths([]);
+        setTargetFolder(next.name);
+        reset();
+    };
+    const run = async (next: Exclude<ImportOperation, null>, action: () => Promise<void>) => {
+        if (isBlocked()) return;
+        onOperationChange(next);
+        try {
+            await action();
+        } catch (caught) {
+            setError(errorText(caught));
+            setStatus(null);
+        } finally {
+            onOperationChange(null);
+        }
+    };
+    const request = () => JSON.stringify({ kind: source.kind, sourcePaths, targetFolder });
+
+    const chooseSources = () => run('picker', async () => {
+        const selected = await window.nicknotes?.selectImportSources?.(source.kind);
+        if (!selected?.length) return;
+        setSourcePaths((previous) => [...previous, ...selected.filter((path) => !previous.includes(path))]);
+        reset();
+    });
+    const loadPreview = () => run('preview', async () => {
+        reset();
+        setPreview(await apiRequest<ImportPreviewResponse>(backendUrl, '/imports/preview', { method: 'POST', body: request() }));
+    });
+    const startImport = async () => {
+        if (isBlocked() || !window.confirm(source.confirm)) return;
+        await run('import', async () => {
+            reset();
+            const response = await apiRequest<ImportResponse>(backendUrl, '/imports/start', { method: 'POST', body: request() });
+            setStatus(null);
+            setResult(response.import);
+            onImportComplete(response, source.name);
+        });
+    };
+
+    const percent = status && status.total > 0 ? Math.max(0, Math.min(100, Math.round((status.processed / status.total) * 100))) : null;
+    const warnings = result?.warnings ?? [];
+    const firstNote = result?.createdNotes?.[0];
+    const summary = result
+        ? [
+            `${result.importedNotes} ${source.unit} importiert`,
+            `${result.mediaFiles} Medien`,
+            result.skippedDuplicates ? `${result.skippedDuplicates} übersprungen (bereits vorhanden)` : '',
+            result.skippedNotes ? `${result.skippedNotes} nicht lesbar` : '',
+            warnings.length ? `${warnings.length} ${warnings.length === 1 ? 'Hinweis' : 'Hinweise'}` : '',
+        ].filter(Boolean).join(', ')
+        : '';
+
+    return (
+        <section className="settings-block" hidden={hidden}>
+            <div className="import-tool-panel">
+                <div className="import-source-options" role="group" aria-label="Quelle">
+                    {IMPORT_SOURCES.map((entry) => (
+                        <button key={entry.kind} type="button" aria-pressed={entry.kind === source.kind} onClick={() => selectSource(entry)} disabled={pending}>
+                            <strong>{entry.name}</strong>
+                            <small>{entry.description}</small>
+                        </button>
+                    ))}
+                </div>
+
+                <div className="import-tool-header">
+                    <div>
+                        <strong>So exportierst du</strong>
+                        <ol className="import-steps">
+                            {source.steps.map((step) => <li key={step}>{step}</li>)}
+                        </ol>
+                    </div>
+                    <button type="button" onClick={() => void chooseSources()} disabled={locked}>Dateien wählen</button>
+                </div>
+
+                {sourcePaths.length ? (
+                    <div className="import-source-list">
+                        {sourcePaths.map((path) => (
+                            <div key={path} className="import-source-row">
+                                <span data-tooltip={path}>{path}</span>
+                                <button type="button" onClick={() => { setSourcePaths((previous) => previous.filter((item) => item !== path)); reset(); }} disabled={pending}>
+                                    Entfernen
+                                </button>
+                            </div>
+                        ))}
+                    </div>
+                ) : null}
+
+                <div className="import-actions">
+                    <button type="button" onClick={() => void loadPreview()} disabled={locked || sourcePaths.length === 0}>Vorschau</button>
+                </div>
+
+                {preview ? (
+                    <div className="import-preview-box">
+                        <div className="import-preview-stats">
+                            <span>{preview.sources.length} {source.fileHint}{preview.sources.length === 1 ? '' : 'en'}</span>
+                            <span>{preview.notes === null ? `${source.unit} werden beim Import ermittelt` : `${preview.notes} ${source.unit}`}</span>
+                            {preview.attachments === null ? null : <span>{preview.attachments} Anhänge</span>}
+                            {preview.tags === null ? null : <span>{preview.tags} Tags</span>}
+                        </div>
+                        {preview.warnings.length ? (
+                            <ul className="import-warning-list">
+                                {preview.warnings.slice(0, 6).map((warning) => <li key={warning}>{warning}</li>)}
+                            </ul>
+                        ) : null}
+                    </div>
+                ) : null}
+
+                <label htmlFor="settings-import-target">Zielordner in der NoteBase</label>
+                <input id="settings-import-target" value={targetFolder} onChange={(event) => setTargetFolder(event.target.value)} placeholder="Leer lassen für oberste Ebene" disabled={locked}/>
+                <div className="import-actions">
+                    <button type="button" className="primary" onClick={() => void startImport()} disabled={locked || sourcePaths.length === 0}>
+                        {operation === 'import' ? 'Wird importiert …' : 'Import starten'}
+                    </button>
+                </div>
+
+                {operation === 'import' ? (
+                    <div className="launch-progress">
+                        <div className="launch-progress-header">
+                            <span>{status?.phase || 'Import wird vorbereitet ...'}</span>
+                            <strong>{percent === null ? '...' : `${percent}%`}</strong>
+                        </div>
+                        <div className={`launch-progress-track ${percent === null ? 'indeterminate' : ''}`}>
+                            <span style={{ width: percent === null ? '42%' : `${percent}%` }}/>
+                        </div>
+                        <p className="launch-progress-meta">{status && status.total > 0 ? `${status.processed} von ${status.total}` : source.preparing}</p>
+                        {status?.currentPath ? <p className="launch-progress-path">{status.currentPath}</p> : null}
+                    </div>
+                ) : null}
+
+                {result ? (
+                    <div className="import-preview-box" role="status">
+                        <p className="launch-message">Import abgeschlossen: {summary}.</p>
+                        {warnings.length ? (
+                            <ul className="import-warning-list">
+                                {warnings.slice(0, 8).map((warning, index) => <li key={`${index}-${warning}`}>{warning}</li>)}
+                                {warnings.length > 8 ? <li>Weitere {warnings.length - 8} Hinweise stehen im Importbericht (.system/imports/{source.kind}).</li> : null}
+                            </ul>
+                        ) : null}
+                        {firstNote ? (
+                            <div className="import-actions">
+                                <button type="button" onClick={() => onShowImported(firstNote)}>
+                                    {result.targetFolder ? `Ordner „${result.targetFolder}“ anzeigen` : 'Importierte Notizen anzeigen'}
+                                </button>
+                            </div>
+                        ) : null}
+                    </div>
+                ) : null}
+                {error ? <p className="launch-error" role="alert">{error}</p> : null}
+            </div>
+        </section>
+    );
+}

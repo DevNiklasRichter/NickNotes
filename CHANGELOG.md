@@ -23,6 +23,13 @@ Abschnitt der nächsten Version.
 
 ### Verbessert
 
+- Der Import unter Einstellungen → Import führt dich jetzt Schritt für Schritt:
+  kurze Export-Anleitung, Dateiwahl, Vorschau, Zielordner und am Ende ein
+  Ergebnis mit Hinweisen und einem Knopf, der den Zielordner zeigt. Der
+  Zielordner ist mit „OneNote“ vorbelegt; leer lassen importiert wie bisher auf
+  die oberste Ebene.
+- Links auf andere Seiten, die in einer Tabelle stehen, führen nach dem Import
+  zur richtigen Notiz.
 - Die installierte App lässt sich nicht mehr mit Debug-Schaltern wie
   `--inspect` von außen steuern und lädt nur noch ihren eigenen, unveränderten
   Programmcode.

@@ -45,7 +45,7 @@ declare global {
       installUpdate?:()=>Promise<UpdateState>
       onUpdateState?:(handler:(state:UpdateState)=>void)=>()=>void
       selectDirectory?: () => Promise<string | null>
-      selectImportSources?: () => Promise<string[]>
+      selectImportSources?: (kind: string) => Promise<string[]>
       getBackendUrl?: () => Promise<string>
       getBackendToken?: () => Promise<string>
       windowAction?: (action:'close'|'fullscreen'|'show') => Promise<void>

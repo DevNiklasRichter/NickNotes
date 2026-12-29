@@ -92,6 +92,12 @@ const updates=createUpdateService({
     })
   },
 })
+const IMPORT_DIALOGS = {
+  onenote: {
+    properties: ['openFile', 'multiSelections'],
+    filters: [{ name: 'OneNote-Paketdateien', extensions: ['onepkg'] }],
+  },
+}
 const EXTERNAL_URL_SCHEME_ALLOWLIST = new Set(['http:', 'https:', 'mailto:'])
 
 const NICKNOTES_ALLOWED_EXTERNAL_URL_ORIGINS = process.env.NICKNOTES_ALLOWED_EXTERNAL_URL_ORIGINS?.split(',')
@@ -429,16 +435,10 @@ app.whenReady().then(async () => {
     return result.filePaths[0]
   })
 
-  handle('dialog:selectImportSources', async () => {
-    const result = await dialog.showOpenDialog({
-      properties: ['openFile', 'multiSelections'],
-      filters: [
-        {
-          name: 'OneNote-Paketdateien',
-          extensions: ['onepkg'],
-        },
-      ],
-    })
+  handle('dialog:selectImportSources', async (_event, kind) => {
+    // The renderer only names the source; what may be picked is decided here.
+    if (!Object.hasOwn(IMPORT_DIALOGS, kind)) return []
+    const result = await dialog.showOpenDialog(IMPORT_DIALOGS[kind])
 
     if (result.canceled || result.filePaths.length === 0) {
       return []

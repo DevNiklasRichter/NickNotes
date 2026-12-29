@@ -32,7 +32,7 @@ export async function authenticatedFetch(url: string, init: RequestInit = {}): P
   if (session && !lifecycle) headers.set('X-NoteBase-Session', session)
   const controller = new AbortController()
   controllers.add(controller)
-  const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(/\/imports\/onenote\/start/.test(url) ? 20*60_000 : /\/reindex|\/graph-index\/rebuild/.test(url) ? 5*60_000 : 30_000), ...(init.signal ? [init.signal] : [])])
+  const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(/\/imports\/start/.test(url) ? 20*60_000 : /\/reindex|\/graph-index\/rebuild/.test(url) ? 5*60_000 : 30_000), ...(init.signal ? [init.signal] : [])])
   try {
     let response: Response
     try {

@@ -4,7 +4,7 @@ contextBridge.exposeInMainWorld('nicknotes', {
   startupTheme: process.argv.find(value=>value.startsWith('--nicknotes-theme='))?.split('=')[1] || 'light',
   startupMark: (event) => ipcRenderer.send('startup:mark',event),
   selectDirectory: () => ipcRenderer.invoke('dialog:selectDirectory'),
-  selectImportSources: () => ipcRenderer.invoke('dialog:selectImportSources'),
+  selectImportSources: (kind) => ipcRenderer.invoke('dialog:selectImportSources', kind),
   getBackendUrl: () => ipcRenderer.invoke('backend:url'),
   getBackendToken: () => ipcRenderer.invoke('backend:token'),
   getBackendStatus: () => ipcRenderer.invoke('backend:status'),

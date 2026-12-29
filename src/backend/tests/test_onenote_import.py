@@ -11,18 +11,19 @@ from unittest import mock
 from xml.etree import ElementTree as ET
 
 from src.backend import api as backend_api
-from src.backend.commands import OneNoteImportRequest
+from src.backend.commands import ImportRequest
 from src.backend.errors import DomainError
-from src.backend.nicknotes_backend import onenote_importer as importer_module
+from src.backend.nicknotes_backend.importers import create_reader
+from src.backend.nicknotes_backend.importers import onenote as importer_module
 from src.backend.nicknotes_backend.indexer import VaultIndexer
 from src.backend.nicknotes_backend.markdown_io import parse_markdown_text
-from src.backend.nicknotes_backend.onenote_importer import (
-    OneNoteImportValidationError,
-    OneNoteLocalImporter,
+from src.backend.nicknotes_backend.importers.model import ImportValidationError, LinkPlaceholders, safe_path_token
+from src.backend.nicknotes_backend.importers.onenote import (
     _LinkResolver,
     _PageConverter,
     _onenote_wiki_target_from_href,
 )
+from src.backend.nicknotes_backend.importers.writer import ImportWriter
 from src.backend.nicknotes_backend.todos import extract_todos_from_body
 from src.backend.nicknotes_backend.vault import VaultManager
 
@@ -94,12 +95,13 @@ class OneNoteConverterTests(unittest.TestCase):
         return _PageConverter(ET.fromstring(xml.split("?>", 1)[1]), media or {}, files or {}, resolver).convert()
 
     def test_converts_structure_formatting_todos_and_tags(self) -> None:
-        resolver = _LinkResolver({SECOND_PAGE_ID.lower(): "Notizbuch/Abschnitt/Zweite_Seite"}, {})
+        links = LinkPlaceholders()
+        resolver = _LinkResolver(links, {})
         page = self.convert(
             MAIN_PAGE,
             resolver,
-            media={"cb-1": "/.media/x/image_001.png"},
-            files={1: ("Vertrag 2021.pdf", "/.media/x/Vertrag_2021.pdf")},
+            media={"cb-1": "image-1"},
+            files={1: ("Vertrag 2021.pdf", "file-1")},
         )
         body = page.body
         # Reading order follows the position on the page, not the XML order.
@@ -111,14 +113,14 @@ class OneNoteConverterTests(unittest.TestCase):
         self.assertRegex(body, r"- \[ \] Rechnung prüfen <!-- nn:todo created=2021-03-01T\S+ --> \^nn-todo_[0-9a-f]{16}")
         self.assertIn("Budget klären {tag:onenote/fuer-spaeter}", body)
         self.assertEqual(page.tags, {"fuer-spaeter": "Für später"})
-        self.assertIn("[[Notizbuch/Abschnitt/Zweite_Seite|die andere Seite]]", body)
+        self.assertIn(links.note([SECOND_PAGE_ID], "die andere Seite", fallback="[[Zweite Seite|die andere Seite]]"), body)
         self.assertIn(", den Abschnitt, nichts und [https://example.org/info](https://example.org/info).", body)
         self.assertNotIn("javascript", body)
         self.assertIn("```\nprint(1)\n    print(2)\n```", body)
         self.assertIn("| Spalte\\|A | B |\n| --- | --- |\n| [ ] In Zelle |  |", body)
-        self.assertIn("![Bild](/.media/x/image_001.png)", body)
+        self.assertIn(links.asset("image-1", "Bild", image=True), body)
         self.assertIn("_[Bild aus OneNote nicht übernommen]_", body)
-        self.assertIn("[Vertrag 2021.pdf](/.media/x/Vertrag_2021.pdf)", body)
+        self.assertIn(links.asset("file-1", "Vertrag 2021.pdf", image=False), body)
         self.assertEqual(page.missing_media, 1)
         self.assertEqual(page.ink_count, 1)
         self.assertEqual(page.authors, ["Alex", "Kim"])
@@ -186,14 +188,20 @@ class OneNoteImportTests(unittest.TestCase):
         result_path.write_text(json.dumps({"pages": result_pages, "warnings": "Abschnitt 'Leer.one' enthält keine Seiten."}), encoding="utf-8-sig")
         return subprocess.CompletedProcess(command, 0, b"", b"")
 
+    def reader(self):
+        return create_reader("onenote", [str(self.package)], None, self.vault)
+
+    def writer(self) -> ImportWriter:
+        return ImportWriter(self.vault, self.reader())
+
     def run_import(self, target_folder: str = "Import") -> dict:
         with mock.patch.object(importer_module, "bounded_export", side_effect=self.fake_export):
-            return OneNoteLocalImporter(self.vault).import_sources([str(self.package)], target_folder)
+            return self.writer().run([str(self.package)], target_folder)
 
     def test_import_writes_notes_media_metadata_and_report(self) -> None:
         result = self.run_import()
 
-        self.assertEqual(result["importedPages"], 2, result["warnings"])
+        self.assertEqual(result["importedNotes"], 2, result["warnings"])
         self.assertEqual(result["mediaFiles"], 2)
         main_note = self.vault_path / "Import" / "Notizbuch" / "Gruppe" / "Abschnitt" / "Projekt_Alpha.md"
         second_note = self.vault_path / "Import" / "Notizbuch" / "Abschnitt" / "Zweite_Seite.md"
@@ -216,6 +224,8 @@ class OneNoteImportTests(unittest.TestCase):
         self.assertTrue((media_dir / "Vertrag_2021.pdf").is_file())
         self.assertFalse((self.vault_path / ".media" / "Import" / "Notizbuch" / "Abschnitt").exists(), "pages without media get no media folder")
 
+        self.assertEqual((meta["import_source"], meta["import_id"]), ("onenote", "{11111111-0000-0000-0000-000000000001}"))
+
         second_meta, second_body = parse_markdown_text(second_note.read_text(encoding="utf-8"))
         self.assertEqual(second_meta["onenote_page_id"], SECOND_PAGE_ID)
         self.assertEqual(second_meta["onenote_page_level"], 2)
@@ -225,23 +235,31 @@ class OneNoteImportTests(unittest.TestCase):
         self.assertTrue(any("Leer.one" in warning for warning in result["warnings"]))
         self.assertTrue(any("Freihandelement" in warning for warning in result["warnings"]))
         report = json.loads((self.vault_path / result["reportPath"]).read_text(encoding="utf-8"))
-        self.assertEqual(report["result"]["importedPages"], 2)
+        self.assertEqual(report["result"]["importedNotes"], 2)
 
     def test_reimport_skips_pages_that_are_already_in_the_notebase(self) -> None:
         self.run_import()
         second = self.run_import()
 
-        self.assertEqual(second["importedPages"], 0)
+        self.assertEqual(second["importedNotes"], 0)
         self.assertEqual(second["skippedDuplicates"], 2)
         self.assertFalse(list(self.vault_path.rglob("Projekt_Alpha_2.md")))
+
+    def test_reimport_recognizes_notes_from_before_import_ids(self) -> None:
+        self.run_import()
+        for note in (self.vault_path / "Import").rglob("*.md"):
+            lines = note.read_text(encoding="utf-8").split("\n")
+            note.write_text("\n".join(line for line in lines if not line.startswith("import_")), encoding="utf-8")
+
+        self.assertEqual(self.run_import()["skippedDuplicates"], 2)
 
     def test_broken_page_is_skipped_without_leaving_files_behind(self) -> None:
         self.pages[0]["xml"] = "<one:Page xmlns:one='x'><unclosed></one:Page>"
 
         result = self.run_import()
 
-        self.assertEqual(result["importedPages"], 1)
-        self.assertEqual(result["skippedPages"], 1)
+        self.assertEqual(result["importedNotes"], 1)
+        self.assertEqual(result["skippedNotes"], 1)
         self.assertTrue(any("Projekt Alpha" in warning for warning in result["warnings"]))
         self.assertFalse(list(self.vault_path.rglob("Projekt_Alpha*.md")))
         self.assertFalse(list((self.vault_path / ".media").rglob("image_001.png")))
@@ -249,28 +267,28 @@ class OneNoteImportTests(unittest.TestCase):
     def test_failed_package_reports_the_reason(self) -> None:
         failed = subprocess.CompletedProcess([], 1, b"", "export_onepkg.ps1 : OneNote Desktop ist nicht als COM-Anwendung verfügbar.\n+ CategoryInfo : x".encode("utf-8"))
         with mock.patch.object(importer_module, "bounded_export", return_value=failed):
-            with self.assertRaises(OneNoteImportValidationError) as caught:
-                OneNoteLocalImporter(self.vault).import_sources([str(self.package)])
-        self.assertEqual(caught.exception.code, "onenote.import.no_pages")
+            with self.assertRaises(ImportValidationError) as caught:
+                self.writer().run([str(self.package)])
+        self.assertEqual(caught.exception.code, "import.no_pages")
         self.assertIn("nicht als COM-Anwendung verfügbar", caught.exception.message)
         self.assertNotIn("CategoryInfo", caught.exception.message)
 
     def test_missing_onenote_desktop_stops_before_export(self) -> None:
         with mock.patch.object(importer_module, "_onenote_desktop_available", return_value=False), mock.patch.object(importer_module, "bounded_export") as export:
-            with self.assertRaises(OneNoteImportValidationError) as caught:
-                OneNoteLocalImporter(self.vault).import_sources([str(self.package)])
-            preview = OneNoteLocalImporter(self.vault).preview([str(self.package)])
-        self.assertEqual(caught.exception.code, "onenote.import.onenote_missing")
+            with self.assertRaises(ImportValidationError) as caught:
+                self.writer().run([str(self.package)])
+            preview = self.reader().preview().as_dict()
+        self.assertEqual(caught.exception.code, "import.onenote_missing")
         export.assert_not_called()
         self.assertIn("nicht gefunden", preview["warnings"][0])
 
     def test_target_folder_must_stay_a_regular_notebase_folder(self) -> None:
-        importer = OneNoteLocalImporter(self.vault)
+        writer = self.writer()
         for target in ("../außen", "Import/../x", ".system", "C:/Temp"):
-            with self.subTest(target=target), self.assertRaises(OneNoteImportValidationError):
-                importer._resolve_target_base(target)
-        self.assertEqual(importer._resolve_target_base("Import/OneNote Alt"), (self.vault_path / "Import" / "OneNote_Alt").resolve())
-        self.assertEqual(importer._safe_path_token("con"), "con_")
+            with self.subTest(target=target), self.assertRaises(ImportValidationError):
+                writer.resolve_target_base(target)
+        self.assertEqual(writer.resolve_target_base("Import/OneNote Alt"), (self.vault_path / "Import" / "OneNote_Alt").resolve())
+        self.assertEqual(safe_path_token(self.vault, "con", "OneNote"), "con_")
 
 
 class OneNoteImportUseCaseTests(unittest.TestCase):
@@ -287,9 +305,9 @@ class OneNoteImportUseCaseTests(unittest.TestCase):
 
     def test_import_registers_onenote_tags_and_reindexes(self) -> None:
         with mock.patch.object(importer_module, "bounded_export", side_effect=self.helper.fake_export):
-            response = backend_api.start_onenote_import(OneNoteImportRequest(sourcePaths=[str(self.helper.package)], targetFolder=""))
+            response = backend_api.start_import(ImportRequest(kind="onenote", sourcePaths=[str(self.helper.package)], targetFolder=""))
 
-        self.assertEqual(response["import"]["importedPages"], 2)
+        self.assertEqual(response["import"]["importedNotes"], 2)
         groups = {group["id"]: group for group in self.helper.vault.read_tag_groups()}
         self.assertEqual(groups["onenote"]["displayName"], "OneNote")
         self.assertEqual([(tag["id"], tag["displayName"]) for tag in groups["onenote"]["tags"]], [("fuer-spaeter", "Für später")])
@@ -297,7 +315,7 @@ class OneNoteImportUseCaseTests(unittest.TestCase):
 
     def test_invalid_target_is_a_validation_error(self) -> None:
         with self.assertRaises(DomainError) as caught:
-            backend_api.start_onenote_import(OneNoteImportRequest(sourcePaths=[str(self.helper.package)], targetFolder="../x"))
+            backend_api.start_import(ImportRequest(kind="onenote", sourcePaths=[str(self.helper.package)], targetFolder="../x"))
         self.assertEqual(caught.exception.status_code, 400)
 
 
