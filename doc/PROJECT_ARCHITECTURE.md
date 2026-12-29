@@ -146,17 +146,66 @@ Datei-, Frontmatter-, Tiefe- und Aliaslimits begrenzen die Verarbeitung. Stabile
 Manuelle `tags`/`related` und aus dem Body abgeleitete `tags_auto`/`related_auto`
 werden gemeinsam projiziert. Task-Typen gelten unabhaengig vom Ordner.
 
-Der OneNote-Import (`onenote_importer.py`) laesst OneNote Desktop eine `.onepkg`
-per COM exportieren und schreibt pro Seite eine Notiz unter
-`<Ziel>/<Notizbuch>/<Abschnittsgruppen>/<Abschnitt>/`. `created_at`/`updated_at`
-stammen aus der Seite; zusaetzliche Frontmatter-Felder `onenote_notebook`,
-`onenote_section`, `onenote_page_id` (stabile Seiten-GUID, verhindert doppelte
-Importe und loest Seitenlinks auf), `onenote_page_level` (Unterseiten) und
-`onenote_authors` (nur bei mehreren Autoren). OneNote-Aufgaben werden To-dos mit
-Zeitmarker, andere OneNote-Kategorien Inline-Tags `{tag:onenote/...}`, deren
-Definition der Import in `tag_groups.json` (Gruppe `onenote`) eintraegt. Bilder
-und Anhaenge liegen im Medienordner der Notiz. Papierkorbseiten werden
-uebersprungen; jede Seite wird unter eigenem `SourceJournal` geschrieben.
+### Import aus anderen Tools
+
+Das Paket `nicknotes_backend/importers/` trennt Lesen und Schreiben. Ein Leser je
+Quelle (`ImportReader`: `markdown.py`, `onenote.py`) liefert neutrale Datensaetze
+und schreibt nie in die NoteBase. Er arbeitet in zwei Durchgaengen: erst alle
+Koepfe (`NoteHead`), dann Notiz fuer Notiz (`ImportedNote`). Links auf Notizen
+und Medien stehen dabei als Platzhalter mit Zufalls-Token im Text. Der eine
+Schreiber (`writer.py`) plant zwischen den Durchgaengen alle Zielpfade, ersetzt
+die Platzhalter ausserhalb von Code (`[[voller/Pfad|Text]]`, in Tabellen ohne
+Alias; fehlende Ziele als Klartext mit Hinweis), legt Medien im Medienordner der
+Notiz ab und schreibt jede Notiz unter eigenem `SourceJournal`; eine kaputte
+Notiz bricht den Lauf nicht ab. Ordner namens `daily`, `tags` oder `tasks`
+auf oberster Ebene erhalten den Quellennamen als Zusatz, damit sie nicht in den
+Systemordnern landen. Reindex, Tags (`VaultManager.register_tags`:
+ein Schreibvorgang, ein Neuaufbau der Tagseiten) und Graph folgen einmal am Ende.
+
+Routen: `POST /imports/preview`, `POST /imports/start` mit
+`{kind, sourcePaths, targetFolder, options}` und `GET /imports/status`;
+Fehlercodes `import.<grund>`. Der Bericht liegt unter `.system/imports/<kind>/`.
+Welche Dateien sich waehlen lassen, legt der Electron-Hauptprozess je `kind`
+fest (`IMPORT_DIALOGS`), nicht der Renderer.
+
+Jede importierte Notiz traegt `import_source` und, wenn die Quelle eine stabile
+ID kennt, `import_id`; dieselbe Kombination wird beim erneuten Import
+uebersprungen. Quellenfelder, die mit Feldern von NickNotes kollidieren
+(`NOTE_FRONTMATTER_KEYS` und weitere), erhalten das Praefix `<quelle>_`.
+
+Quellen gelten als nicht vertrauenswuerdig und werden nur gelesen. Sie duerfen
+nicht in der offenen NoteBase liegen. `archive.py` liest ZIPs und Ordner ohne
+Entpacken auf Pfade: keine Pfadausbrueche oder Verknuepfungen, verschachtelte
+ZIPs eine Stufe tief, XML ohne eigene Entities; die Grenzen aus `config.py`
+(`IMPORT_MAX_*`) zaehlen beim Lesen.
+
+Markdown und Obsidian (`kind: markdown`, ein Ordner): Ein Ordner mit
+`.obsidian/` ergibt `import_source: obsidian`, sonst `markdown`; `import_id` ist
+`<Ordnername>/<relativer Pfad>`. Punkt-Ordner und `node_modules` bleiben aussen
+vor; `.canvas`, `.base` und `.excalidraw.md` werden nur gemeldet. Linkziele
+werden in dieser Reihenfolge gesucht: Pfad ab Ordner, relativ zur Notiz,
+eindeutige Pfadendung, eindeutiger Alias; bei Mehrdeutigkeit gewinnt derselbe
+Ordner, sonst bleibt der Link Text. Fenced Code, Inline-Code, Kommentare,
+Formeln, Web-Adressen und HTML-Tags bleiben unveraendert. `#a/b` wird
+`{tag:a/b}` (ohne Ebene Gruppe `topic`), `📅` in To-dos wird `@Datum`, eigene
+Checkbox-Zeichen werden `- [ ]` mit dem Zeichen als Text. Nicht lesbares
+Frontmatter bleibt als YAML-Codeblock am Anfang der Notiz. Nur verwendete
+Dateien werden kopiert, je Notiz.
+
+Anhang-Links (`/.media/...`) zeigt ein Klick im Editor im Windows-Explorer
+(`shell:showMediaFile`); die Datei wird nie geoeffnet. Der Hauptprozess fragt den
+NoteBase-Pfad beim Dienst ab und erlaubt nur Dateien, die aufgeloest unter
+`.media/` liegen (`src/desktop/media-path.mjs`).
+
+OneNote: OneNote Desktop exportiert eine `.onepkg` per COM, pro Seite entsteht
+eine Notiz unter `<Ziel>/<Notizbuch>/<Abschnittsgruppen>/<Abschnitt>/`.
+`created_at`/`updated_at` stammen aus der Seite; zusaetzliche Felder
+`onenote_notebook`, `onenote_section`, `onenote_page_id` (Seiten-GUID, zugleich
+`import_id`; Notizen aus aelteren Importen werden daran erkannt),
+`onenote_page_level` (Unterseiten) und `onenote_authors` (nur bei mehreren
+Autoren). OneNote-Aufgaben werden To-dos mit Zeitmarker, andere
+OneNote-Kategorien Inline-Tags `{tag:onenote/...}` in der Gruppe `onenote`.
+Papierkorbseiten werden uebersprungen.
 
 To-dos erhalten beim Bearbeiten und bei der Schnellerfassung im Fokus dieselben
 stabilen Blockreferenzen und Zeitfelder im Markdown

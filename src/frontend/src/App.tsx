@@ -58,6 +58,7 @@ import {useMutationRefresh} from './app/useMutationRefresh';
 import { DEFAULT_BACKEND_URL, EXPLORER_DEFAULT_WIDTH, CAPTURE_INLINE_HEIGHT_DEFAULT, CAPTURE_PANEL_MIN_HEIGHT, CAPTURE_PANEL_BOTTOM_OFFSET, EXPLORER_MATCH_DEBOUNCE_MS } from './app/appConfig';
 import './App.css';
 import { TODO_DASHBOARD_TAB_PATH, TASK_DASHBOARD_TAB_PATH, FOCUS_DASHBOARD_TAB_PATH, REVIEW_DASHBOARD_TAB_PATH, GRAPH_DASHBOARD_TAB_PATH, DEFAULT_STATUS_BAR_PREFS, DEFAULT_TASK_FEATURE_SETTINGS, DEFAULT_EXPLORER_OPTIONS, DEFAULT_EXPLORER_VIEW_STATE, DEFAULT_TODO_DASHBOARD_FILTERS, DEFAULT_TASK_DASHBOARD_FILTERS, DEFAULT_FOCUS_DASHBOARD_FILTERS, DEFAULT_REVIEW_DASHBOARD_FILTERS, TAG_COLOR_PRESETS, TASK_STATUS_OPTIONS, TASK_PRIORITY_OPTIONS, normalizeWikiLookup, getPreferredTheme, apiRequest, toGermanTimestamp, getPathTail, toNoteDisplayName, normalizeFilePathKey, normalizeNoteTypeValue, normalizeLabel, normalizeTagCandidate, normalizeRelatedCandidate, deriveImageAltText, readFileAsBase64, normalizeTaskStatusValue, taskStatusLabel, taskStatusClassName, taskStatusDotClassName, taskStatusOptionLabel, normalizeTaskPriorityValue, taskPriorityLabel, taskPriorityDotClassName, taskPriorityOptionLabel, toStorageTagGroups, getStoredLastNoteBasePath, getStoredRecentNoteBases, areStatusBarPrefsEqual, areTaskFeatureSettingsEqual, areExplorerOptionsEqual, areExplorerViewStatesEqual, toLocalIsoDate, getRelativeVaultPath } from './app/AppShared';
+import type { ImportResponse } from './contracts/apiContracts';
 import type { VaultCounts, RecentNoteBase, Suggestion, TaskRow, TodoRow, SearchRow, MediaUploadResponse, ThemeMode, SidebarView, NoteTab, TodoDashboardFilters, TaskDashboardFilters, FocusDashboardFilters, ReviewDashboardFilters, ReviewDashboardResponse, StatusBarPrefs, TaskFeatureSettings, NoteGroup, GraphIndexStatus } from './app/AppShared';
 function resolveGraphNodePath(path: string, vaultPath: string): string {
     const cleanPath = normalizeLabel(path);
@@ -2397,15 +2398,7 @@ function App() {
         setCapturePinned(true);
         setCapturePanelOpen(true);
     };
-    const handleOneNoteImportComplete = (response: {
-        counts?: VaultCounts;
-        tagGroups?: unknown;
-        groups?: NoteGroup[];
-        import?: {
-            importedPages?: number;
-            reportPath?: string;
-        };
-    }) => {
+    const handleImportComplete = (response: ImportResponse, sourceName: string) => {
         if (response.counts) {
             setCounts(response.counts);
         }
@@ -2413,10 +2406,9 @@ function App() {
             setCustomTagGroups(toStorageTagGroups(response.tagGroups));
         }
         if (response.groups) {
-            setNoteGroups(response.groups);
+            setNoteGroups(response.groups as NoteGroup[]);
         }
-        const importedPages = response.import?.importedPages ?? 0;
-        setMessage(`OneNote-Import abgeschlossen: ${importedPages} Seiten importiert.`);
+        setMessage(`${sourceName}-Import abgeschlossen: ${response.import.importedNotes} Notizen importiert.`);
         setError('');
         void emitMutationEvent({
             kind: 'import-completed',
@@ -2538,7 +2530,7 @@ function App() {
       onNameChange={setCreateNoteBaseName}
       onParentPathChange={setCreateNoteBaseParentPath} onChooseDirectory={chooseCreateNoteBaseParentDirectory}
       onSubmit={submitCreateNoteBaseDialog} onClose={closeCreateNoteBaseDialog} /> : null;
-    const settingsDialog = settingsDialogOpen ? (<Suspense fallback={<p role="status">Einstellungen werden geladen ...</p>}><SettingsEditorPanel theme={theme} backendUrl={backendUrl} vaultLoaded={vaultLoaded} sidebarOpen={sidebarOpen} explorerOptions={explorerOptions} statusBarPrefs={statusBarPrefs} taskFeatureSettings={taskFeatureSettings} settingsDirty={settingsDirty} saving={settingsSaving} saveError={settingsSaveError} suspended={Boolean(tagActionDialog)} onClose={closeSettingsDialog} setSidebarOpen={setSidebarOpen} setExplorerOptions={setExplorerOptions} setStatusBarPrefs={setStatusBarPrefs} setTaskFeatureSettings={setTaskFeatureSettings} onThemeChange={appSettingsService.setThemeMode} onSave={requestSaveSettings} onDiscard={discardSettings} onOneNoteImportComplete={handleOneNoteImportComplete}/></Suspense>) : null;
+    const settingsDialog = settingsDialogOpen ? (<Suspense fallback={<p role="status">Einstellungen werden geladen ...</p>}><SettingsEditorPanel theme={theme} backendUrl={backendUrl} vaultLoaded={vaultLoaded} sidebarOpen={sidebarOpen} explorerOptions={explorerOptions} statusBarPrefs={statusBarPrefs} taskFeatureSettings={taskFeatureSettings} settingsDirty={settingsDirty} saving={settingsSaving} saveError={settingsSaveError} suspended={Boolean(tagActionDialog)} onClose={closeSettingsDialog} setSidebarOpen={setSidebarOpen} setExplorerOptions={setExplorerOptions} setStatusBarPrefs={setStatusBarPrefs} setTaskFeatureSettings={setTaskFeatureSettings} onThemeChange={appSettingsService.setThemeMode} onSave={requestSaveSettings} onDiscard={discardSettings} onImportComplete={handleImportComplete} onShowImported={path => {closeSettingsDialog(); revealGraphNodePath(path);}}/></Suspense>) : null;
     const tagMatchWorkflowModal = tagMatchWorkflow.open ? <TagMatchDialog
       loading={tagMatchWorkflow.loading} applying={tagMatchWorkflow.applying}
       error={tagMatchWorkflow.error} status={tagMatchWorkflow.status} needsRescan={tagMatchWorkflow.needsRescan}

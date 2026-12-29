@@ -1,13 +1,16 @@
+"""Leser fuer OneNote-Paketdateien (.onepkg): Export ueber OneNote Desktop, Umwandlung in neutrale Datensaetze."""
 from __future__ import annotations
 
 import base64
 import binascii
+import io
 import json
 import os
 import re
 import subprocess
 import tempfile
 import uuid
+from collections.abc import Iterator
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from html import unescape
@@ -18,22 +21,31 @@ from typing import Any
 from urllib.parse import unquote, urlparse
 from xml.etree import ElementTree as ET
 
-from .file_io import atomic_write_bytes, atomic_write_text
-from .markdown_io import dump_markdown
-from .parser import make_note_id
-from .process_limits import bounded_export
-from .source_journal import SourceJournal
-from .task_domain import normalize_tag_id
-from .todos import format_todo_tail
-from ..config import (
+from .archive import resolve_source_paths
+from .model import (
+    ImportedAsset,
+    ImportedNote,
+    ImportExecutionError,
+    ImportPreview,
+    ImportSourceError,
+    ImportValidationError,
+    LinkPlaceholders,
+    NoteHead,
+    ProgressCallback,
+    escape_link_label,
+    normalize_wiki_compare,
+    safe_path_token,
+    tag_token,
+    wikilink,
+)
+from ..markdown_syntax import transform_prose
+from ..process_limits import bounded_export
+from ..todos import format_todo_tail
+from ..vault import VaultManager
+from ...config import (
     ONENOTE_IMPORT_EXPORT_TIMEOUT_SECONDS,
     ONENOTE_IMPORT_MAX_RESULT_BYTES,
-    ONENOTE_IMPORT_MAX_SOURCE_FILE_BYTES,
-    ONENOTE_IMPORT_MAX_SOURCE_FILES,
-    ONENOTE_IMPORT_MAX_SOURCE_PATH_LENGTH,
 )
-from .vault import VaultManager
-
 
 ONEPKG_EXTENSIONS = {".onepkg"}
 ONENOTE_TAG_GROUP_ID = "onenote"
@@ -43,18 +55,12 @@ MAX_PAGE_XML_BYTES = 16 * 1024 * 1024
 MAX_IMAGE_BASE64_BYTES = 28 * 1024 * 1024
 MAX_IMAGE_BYTES = 20 * 1024 * 1024
 MAX_ATTACHMENT_BYTES = 50 * 1024 * 1024
-# Leaves room for the media folder (".media/<note>/image_001.jpeg") below the classic Windows path limit.
-MAX_NOTE_PATH_LENGTH = 220
-MAX_REPORTED_WARNINGS = 200
 EMPTY_PAGE_BODY = "_Leere OneNote-Seite importiert._"
 UNTITLED_PAGE = "Unbenannte Seite"
 
-_WINDOWS_RESERVED_NAMES = {"CON", "PRN", "AUX", "NUL", *(f"COM{n}" for n in range(1, 10)), *(f"LPT{n}" for n in range(1, 10))}
 _TODO_TAG_NAME_PATTERN = re.compile(r"to ?do|aufgabe|erledigen", re.IGNORECASE)
 _TODO_TAG_SYMBOLS = {"3"}
 _PAGE_ID_PATTERN = re.compile(r"page-id=(\{[0-9a-f-]+\})", re.IGNORECASE)
-_FRONTMATTER_PAGE_ID_PATTERN = re.compile(r"^onenote_page_id:\s*['\"]?(\{[0-9A-Fa-f-]+\})", re.MULTILINE)
-_FRONTMATTER_ID_PATTERN = re.compile(r"^id:\s*['\"]?([A-Za-z0-9_-]+)", re.MULTILINE)
 _GENERATED_ALT_TEXT_PATTERN = re.compile(r"^(computergenerierter alternativtext|machine generated alternative text)", re.IGNORECASE)
 _HEADING_LEVELS = {f"h{level}": level for level in range(1, 7)}
 _QUOTE_STYLES = {"blockquote", "cite"}
@@ -62,39 +68,6 @@ _INK_ELEMENTS = {"InkDrawing", "InkParagraph", "InkWord"}
 _FILE_ELEMENTS = {"InsertedFile", "MediaFile"}
 _PAGE_OBJECT_ELEMENTS = {"Outline", "Image", "InkDrawing", *_FILE_ELEMENTS}
 _BLOCKED_LINK_SCHEMES = {"javascript", "vbscript", "data"}
-_UMLAUT_TRANSLATION = str.maketrans({"ä": "ae", "ö": "oe", "ü": "ue", "Ä": "Ae", "Ö": "Oe", "Ü": "Ue", "ß": "ss"})
-
-
-class OneNoteImportError(RuntimeError):
-    def __init__(
-        self,
-        code: str,
-        message: str,
-        *,
-        details: dict[str, Any] | None = None,
-        is_validation: bool = True,
-    ) -> None:
-        super().__init__(message)
-        self.code = code
-        self.message = message
-        self.details: dict[str, Any] = details or {}
-        self.is_validation = is_validation
-
-    def payload(self) -> dict[str, Any]:
-        payload = {"code": self.code, "message": self.message}
-        if self.details:
-            payload["details"] = self.details
-        return payload
-
-
-class OneNoteImportValidationError(OneNoteImportError):
-    def __init__(self, code: str, message: str, *, details: dict[str, Any] | None = None) -> None:
-        super().__init__(code, message, details=details, is_validation=True)
-
-
-class OneNoteImportExecutionError(OneNoteImportError):
-    def __init__(self, code: str, message: str, *, details: dict[str, Any] | None = None) -> None:
-        super().__init__(code, message, details=details, is_validation=False)
 
 
 # Written with a BOM so Windows PowerShell 5.1 reads the umlauts in its messages correctly.
@@ -349,247 +322,153 @@ class ImportPage:
         return " / ".join([self.notebook, *self.section_parts, self.title])
 
 
-@dataclass
-class ImportPreview:
-    sources: list[str]
-    notebooks: int = 0
-    sections: int = 0
-    pages: int = 0
-    media_candidates: int = 0
-    unsupported_files: int = 0
-    warnings: list[str] = field(default_factory=list)
-    pages_preview: list[dict[str, Any]] = field(default_factory=list)
+class OneNoteReader:
+    kind = "onenote"
+    source = "onenote"
+    label = "OneNote"
+    noun = "Seite"
+    plural = "Seiten"
 
-    def as_dict(self) -> dict[str, Any]:
-        return {
-            "sources": self.sources,
-            "notebooks": self.notebooks,
-            "sections": self.sections,
-            "pages": self.pages,
-            "mediaCandidates": self.media_candidates,
-            "unsupportedFiles": self.unsupported_files,
-            "warnings": self.warnings,
-            "pagesPreview": self.pages_preview,
-        }
-
-
-@dataclass
-class ImportResult:
-    imported_pages: int = 0
-    skipped_pages: int = 0
-    skipped_duplicates: int = 0
-    media_files: int = 0
-    warnings: list[str] = field(default_factory=list)
-    created_notes: list[str] = field(default_factory=list)
-    report_path: str = ""
-    suppressed_warnings: int = 0
-
-    def add_warning(self, message: str) -> None:
-        clean = _clean_optional_text(message)
-        if not clean:
-            return
-        if len(self.warnings) >= MAX_REPORTED_WARNINGS:
-            self.suppressed_warnings += 1
-            return
-        self.warnings.append(clean)
-
-    def as_dict(self) -> dict[str, Any]:
-        warnings = list(self.warnings)
-        if self.suppressed_warnings:
-            warnings.append(f"... und {self.suppressed_warnings} weitere Hinweise.")
-        return {
-            "importedPages": self.imported_pages,
-            "skippedPages": self.skipped_pages,
-            "skippedDuplicates": self.skipped_duplicates,
-            "mediaFiles": self.media_files,
-            "warnings": warnings,
-            "createdNotes": self.created_notes,
-            "reportPath": self.report_path,
-        }
-
-
-class OneNoteLocalImporter:
-    def __init__(self, vault: VaultManager, progress_callback: Any | None = None):
+    def __init__(
+        self,
+        source_paths: list[str],
+        options: Any,
+        vault: VaultManager,
+        progress_callback: ProgressCallback | None = None,
+    ):
+        self.source_paths = source_paths
         self.vault = vault
         self.progress_callback = progress_callback
-        # OneNote tags (other than to-do checkboxes) found on imported pages: tag id -> display name.
-        self.discovered_tags: dict[str, str] = {}
-        self._used_note_ids: set[str] = set()
+        self.links = LinkPlaceholders()
+        self.warnings: list[str] = []
+        self._temp: tempfile.TemporaryDirectory[str] | None = None
+        self._pages: dict[str, ImportPage] = {}
+        self._title_ids: dict[str, str] = {}
 
-    def preview(self, source_paths: list[str]) -> dict[str, Any]:
-        clean_sources = self._resolve_source_paths(source_paths)
+    def _sources(self) -> list[Path]:
+        return resolve_source_paths(
+            self.source_paths, vault_path=self.vault.vault_path, extensions=ONEPKG_EXTENSIONS, file_hint=".onepkg-Dateien"
+        )
+
+    def check_ready(self) -> None:
+        self._sources()
+        if not _onenote_desktop_available():
+            raise ImportValidationError("import.onenote_missing", _ONENOTE_MISSING_MESSAGE)
+
+    def preview(self) -> ImportPreview:
+        sources = self._sources()
         warnings = [
             "Die Seitenzahl von .onepkg-Dateien wird erst beim Import ermittelt. Beim Import muss OneNote Desktop installiert sein und darf kurz gestartet werden."
         ]
         if not _onenote_desktop_available():
             warnings.insert(0, _ONENOTE_MISSING_MESSAGE)
-        preview = ImportPreview(sources=[str(path) for path in clean_sources], notebooks=len(clean_sources), warnings=warnings)
-        return preview.as_dict()
+        return ImportPreview(sources=[str(path) for path in sources], warnings=warnings)
 
-    def import_sources(self, source_paths: list[str], target_folder: str = "") -> dict[str, Any]:
-        clean_sources = self._resolve_source_paths(source_paths)
-        if not _onenote_desktop_available():
-            raise OneNoteImportValidationError("onenote.import.onenote_missing", _ONENOTE_MISSING_MESSAGE)
-        target_base = self._resolve_target_base(target_folder)
-        result = ImportResult()
+    def notes(self) -> Iterator[NoteHead]:
+        sources = self._sources()
+        # OneNote may still hold the extracted section files for a moment; a leftover temp folder must not fail the import.
+        self._temp = tempfile.TemporaryDirectory(prefix="nicknotes_onepkg_", ignore_cleanup_errors=True)
         pages: list[ImportPage] = []
         failed_packages: list[str] = []
-        self._progress(f"{len(clean_sources)} OneNote-Paketdatei(en) werden gelesen ...", 0, len(clean_sources), None)
+        self._progress(f"{len(sources)} OneNote-Paketdatei(en) werden gelesen ...", 0, len(sources), None)
+        for source_index, package_source in enumerate(sources, start=1):
+            self._progress(
+                f"{package_source.name} wird über OneNote Desktop vorbereitet ({source_index}/{len(sources)}) ...",
+                source_index - 1,
+                len(sources),
+                str(package_source),
+            )
+            try:
+                exported_pages, export_warnings = self._export_onepkg_with_onenote(package_source, Path(self._temp.name), source_index)
+            except ImportSourceError as exc:
+                failed_packages.append(f"{package_source.name}: {exc.message}")
+                self.warnings.append(f"{package_source.name}: {exc.message}")
+                continue
+            pages.extend(exported_pages)
+            self.warnings.extend(export_warnings)
 
-        # OneNote may still hold the extracted section files for a moment; a leftover temp folder must not fail the import.
-        with tempfile.TemporaryDirectory(prefix="nicknotes_onepkg_", ignore_cleanup_errors=True) as temp_dir:
-            for source_index, package_source in enumerate(clean_sources, start=1):
-                self._progress(
-                    f"{package_source.name} wird über OneNote Desktop vorbereitet ({source_index}/{len(clean_sources)}) ...",
-                    source_index - 1,
-                    len(clean_sources),
-                    str(package_source),
-                )
-                try:
-                    exported_pages, export_warnings = self._export_onepkg_with_onenote(package_source, Path(temp_dir), source_index)
-                except OneNoteImportError as exc:
-                    failed_packages.append(f"{package_source.name}: {exc.message}")
-                    result.add_warning(f"{package_source.name}: {exc.message}")
-                    continue
-                pages.extend(exported_pages)
-                for warning in export_warnings:
-                    result.add_warning(warning)
-
-            if not pages:
-                reason = f" {failed_packages[0]}" if failed_packages else ""
-                raise OneNoteImportValidationError(
-                    "onenote.import.no_pages",
-                    f"Es wurden keine importierbaren OneNote-Seiten gefunden.{reason}",
-                    details={"failedPackages": failed_packages},
-                )
-
-            existing_page_targets = self._scan_existing_notes()
-            new_pages: list[ImportPage] = []
-            seen_page_ids: set[str] = set()
-            for page in pages:
-                page_key = page.page_link_id.lower()
-                if page_key and (page_key in existing_page_targets or page_key in seen_page_ids):
-                    result.skipped_duplicates += 1
-                    continue
-                if page_key:
-                    seen_page_ids.add(page_key)
-                new_pages.append(page)
-            if result.skipped_duplicates:
-                result.add_warning(f"{result.skipped_duplicates} Seite(n) waren bereits in dieser NoteBase importiert und wurden übersprungen.")
-
-            planned_note_paths = self._planned_note_paths(new_pages, target_base)
-            page_targets = dict(existing_page_targets)
-            for page in new_pages:
-                if page.page_link_id:
-                    page_targets[page.page_link_id.lower()] = self._wiki_target(planned_note_paths[page.source_path])
-            resolver = _LinkResolver(page_targets, self._build_import_wiki_target_map(new_pages, planned_note_paths))
-
-            total_pages = len(new_pages)
-            for page in new_pages:
-                self._progress("OneNote-Seiten werden importiert ...", result.imported_pages, total_pages, page.title)
-                try:
-                    with SourceJournal(self.vault, "import-page"):
-                        note_path, media_count, page_warnings = self._import_page(page, planned_note_paths[page.source_path], resolver)
-                except (OSError, ValueError, UnicodeError, ET.ParseError) as exc:
-                    result.skipped_pages += 1
-                    result.add_warning(f"Seite „{page.location}“ konnte nicht importiert werden: {exc}")
-                    continue
-                result.imported_pages += 1
-                result.media_files += media_count
-                result.created_notes.append(note_path.relative_to(self.vault.vault_path).as_posix())
-                for warning in page_warnings:
-                    result.add_warning(warning)
-                self._progress("OneNote-Seiten werden importiert ...", result.imported_pages, total_pages, page.title)
-
-        self._progress("Importbericht wird geschrieben ...", result.imported_pages, max(result.imported_pages, 1), None)
-        result.report_path = self._write_report(clean_sources, target_folder, result)
-        return result.as_dict()
-
-    def _resolve_source_paths(self, source_paths: list[str]) -> list[Path]:
-        paths: list[Path] = []
-        seen: set[str] = set()
-
-        if len(source_paths) > ONENOTE_IMPORT_MAX_SOURCE_FILES:
-            raise OneNoteImportValidationError(
-                "onenote.import.too_many_sources",
-                f"Zu viele Quellpakete ausgewählt: max. {ONENOTE_IMPORT_MAX_SOURCE_FILES} erlaubt.",
-                details={"maxSources": ONENOTE_IMPORT_MAX_SOURCE_FILES, "provided": len(source_paths)},
+        if not pages:
+            reason = f" {failed_packages[0]}" if failed_packages else ""
+            raise ImportValidationError(
+                "import.no_pages",
+                f"Es wurden keine importierbaren OneNote-Seiten gefunden.{reason}",
+                details={"failedPackages": failed_packages},
             )
 
-        for source_index, raw_path in enumerate(source_paths, start=1):
-            clean = str(raw_path or "").strip().strip('"')
-            if not clean:
-                raise OneNoteImportValidationError(
-                    "onenote.import.empty_source",
-                    "Leerer Dateipfad wurde übergeben.",
-                    details={"index": source_index},
-                )
-            raw = Path(clean).expanduser()
-            if raw.is_symlink():
-                raise OneNoteImportValidationError(
-                    "onenote.import.source_not_supported",
-                    f"Symbolische Links sind nicht erlaubt: {raw}",
-                    details={"path": str(raw)},
-                )
-            path = raw.resolve()
-            key = str(path).lower()
-            if key in seen:
-                continue
-            seen.add(key)
+        heads: list[NoteHead] = []
+        ambiguous: set[str] = set()
+        for page in pages:
+            # Pages without a OneNote page id get a one-off id and are never treated as duplicates.
+            source_id = page.page_link_id or f"run:{uuid.uuid4().hex}"
+            self._pages.setdefault(source_id, page)
+            heads.append(NoteHead(source_id, page.title, (page.notebook, *page.section_parts), persistent=bool(page.page_link_id)))
+            for key in (page.title, safe_path_token(self.vault, page.title, "OneNote")):
+                clean = normalize_wiki_compare(key)
+                if not clean or clean in ambiguous:
+                    continue
+                if self._title_ids.setdefault(clean, source_id) != source_id:
+                    del self._title_ids[clean]
+                    ambiguous.add(clean)
+        yield from heads
 
-            if len(str(path)) > ONENOTE_IMPORT_MAX_SOURCE_PATH_LENGTH:
-                raise OneNoteImportValidationError(
-                    "onenote.import.path_too_long",
-                    f"Ein Quellpfad ist zu lang: {path}",
-                    details={"maxLength": ONENOTE_IMPORT_MAX_SOURCE_PATH_LENGTH, "pathLength": len(str(path))},
-                )
-            if not path.exists():
-                raise OneNoteImportValidationError(
-                    "onenote.import.source_not_found",
-                    f"Quelle nicht gefunden: {path}",
-                    details={"path": str(path)},
-                )
-            if path.is_dir():
-                raise OneNoteImportValidationError(
-                    "onenote.import.source_is_directory",
-                    f"Bitte einzelne .onepkg-Dateien auswählen, keine ganzen Ordner: {path}.",
-                    details={"path": str(path)},
-                )
-            if path.suffix.lower() not in ONEPKG_EXTENSIONS:
-                raise OneNoteImportValidationError(
-                    "onenote.import.invalid_extension",
-                    f"Bitte nur OneNote-Paketdateien (.onepkg) auswählen: {path}",
-                    details={"path": str(path), "extension": path.suffix.lower()},
-                )
+    def load(self, head: NoteHead) -> ImportedNote:
+        page = self._pages[head.source_id]
+        root = _parse_page_xml(page.source_path)
+        assets: list[ImportedAsset] = []
+        media_refs: dict[str, str] = {}
+        for index, (callback_id, b64_path) in enumerate(page.binary_objects.items(), start=1):
             try:
-                size = path.stat().st_size
-            except OSError as exc:
-                raise OneNoteImportValidationError(
-                    "onenote.import.source_not_accessible",
-                    f"Quelle konnte nicht gelesen werden: {path}",
-                    details={"path": str(path), "reason": str(exc)},
-                ) from exc
-            if size <= 0:
-                raise OneNoteImportValidationError(
-                    "onenote.import.source_empty_file",
-                    f"Quellpaket ist leer: {path}",
-                    details={"path": str(path)},
-                )
-            if size > ONENOTE_IMPORT_MAX_SOURCE_FILE_BYTES:
-                raise OneNoteImportValidationError(
-                    "onenote.import.source_too_large",
-                    f"Quellpaket ist zu groß: {path}",
-                    details={"path": str(path), "sizeBytes": size, "maxBytes": ONENOTE_IMPORT_MAX_SOURCE_FILE_BYTES},
-                )
-            paths.append(path)
+                payload = _read_base64_file(b64_path)
+            except (OSError, ValueError):
+                continue
+            key = f"image-{index}"
+            name = f"image_{index:03d}{_image_suffix_from_bytes(payload)}"
+            assets.append(ImportedAsset(key, name, lambda payload=payload: io.BytesIO(payload)))
+            media_refs[callback_id] = key
+        attachment_refs: dict[int, tuple[str, str]] = {}
+        for ordinal, exported in sorted(page.attachments.items()):
+            key = f"file-{ordinal}"
+            stem = Path(exported.name).stem or f"Anhang_{ordinal}"
+            suffix = exported.path.suffix if re.fullmatch(r"\.[a-z0-9]{1,10}", exported.path.suffix.lower()) else ".bin"
+            assets.append(ImportedAsset(key, f"{stem}{suffix}", lambda path=exported.path: path.open("rb")))
+            attachment_refs[ordinal] = (exported.name, key)
 
-        if not paths:
-            raise OneNoteImportValidationError("onenote.import.no_sources", "Bitte mindestens eine .onepkg-Datei auswählen.")
-        return paths
+        converter = _PageConverter(root, media_refs, attachment_refs, _LinkResolver(self.links, self._title_ids))
+        converted = converter.convert()
+        body = _link_typed_wikilinks(converted.body, self.links, self._title_ids) or EMPTY_PAGE_BODY
+
+        extra: dict[str, Any] = {"onenote_notebook": page.notebook, "onenote_section": "/".join(page.section_parts)}
+        if page.page_link_id:
+            extra["onenote_page_id"] = page.page_link_id
+        if converted.page_level > 1:
+            extra["onenote_page_level"] = converted.page_level
+        if len(converted.authors) > 1:
+            extra["onenote_authors"] = converted.authors
+        warnings = []
+        if converted.ink_count:
+            warnings.append(f"Seite „{page.location}“: {converted.ink_count} Freihandelement(e) (Zeichnungen, Handschrift) wurden nicht übernommen.")
+        return ImportedNote(
+            source_id=head.source_id,
+            title=page.title,
+            folder=head.folder,
+            body=body,
+            created=converted.created,
+            updated=converted.updated,
+            body_tags=[(ONENOTE_TAG_GROUP_NAME, key, name) for key, name in converted.tags.items()],
+            extra=extra,
+            assets=assets,
+            warnings=warnings,
+            missing_media=converted.missing_media,
+        )
+
+    def close(self) -> None:
+        if self._temp:
+            self._temp.cleanup()
+            self._temp = None
 
     def _export_onepkg_with_onenote(self, package_path: Path, temp_root: Path, package_index: int = 1) -> tuple[list[ImportPage], list[str]]:
         # The index keeps two packages with the same file name apart.
-        package_output_dir = temp_root / f"{package_index:02d}_{self._safe_path_token(package_path.stem)}"
+        package_output_dir = temp_root / f"{package_index:02d}_{safe_path_token(self.vault, package_path.stem, "OneNote")}"
         package_output_dir.mkdir(parents=True, exist_ok=True)
         script_path = package_output_dir / "export_onepkg.ps1"
         result_path = package_output_dir / "export_result.json"
@@ -604,14 +483,14 @@ class OneNoteLocalImporter:
                 ONENOTE_IMPORT_MAX_RESULT_BYTES,
             )
         except (ValueError, subprocess.TimeoutExpired) as exc:
-            raise OneNoteImportExecutionError(
-                "onenote.import.resource_limit",
+            raise ImportExecutionError(
+                "import.resource_limit",
                 f"OneNote-Export hat eine Zeit-, Ausgabe- oder Entpackgrenze erreicht ({exc}).",
             ) from exc
         if completed.returncode != 0:
             detail = _powershell_error_detail(_decode_process_output(completed.stderr or completed.stdout))
-            raise OneNoteImportExecutionError(
-                "onenote.import.powershell_failed",
+            raise ImportExecutionError(
+                "import.powershell_failed",
                 f"Export über OneNote Desktop fehlgeschlagen. {detail or 'OneNote Desktop konnte die Paketdatei nicht öffnen.'}",
                 details={"returnCode": completed.returncode, "detail": detail, "packagePath": str(package_path)},
             )
@@ -619,7 +498,7 @@ class OneNoteLocalImporter:
         raw_output = ""
         if result_path.exists():
             if result_path.stat().st_size > ONENOTE_IMPORT_MAX_RESULT_BYTES:
-                raise OneNoteImportExecutionError("onenote.import.result_too_large", "Das Ergebnis des OneNote-Exports ist zu groß.")
+                raise ImportExecutionError("import.result_too_large", "Das Ergebnis des OneNote-Exports ist zu groß.")
             try:
                 raw_output = _clean_optional_text(result_path.read_text(encoding="utf-8-sig"))
             except (OSError, UnicodeError):
@@ -627,16 +506,16 @@ class OneNoteLocalImporter:
         if not raw_output:
             raw_output = _decode_process_output(completed.stdout)
         if not raw_output:
-            raise OneNoteImportExecutionError(
-                "onenote.import.empty_result",
+            raise ImportExecutionError(
+                "import.empty_result",
                 "Der OneNote-Export lieferte keine Ausgabe.",
                 details={"packagePath": str(package_path), "detail": _decode_process_output(completed.stderr) or None},
             )
         try:
             payload = json.loads(raw_output)
         except json.JSONDecodeError as exc:
-            raise OneNoteImportExecutionError(
-                "onenote.import.invalid_result_json",
+            raise ImportExecutionError(
+                "import.invalid_result_json",
                 "Der OneNote-Export lieferte keine lesbare Antwort.",
                 details={"jsonError": str(exc)},
             ) from exc
@@ -645,14 +524,14 @@ class OneNoteLocalImporter:
         raw_warnings = [str(warning).strip() for warning in _as_list(payload.get("warnings") if isinstance(payload, dict) else None) if str(warning).strip()]
         if not raw_pages:
             detail = f" Details: {' | '.join(raw_warnings[:5])}" if raw_warnings else ""
-            raise OneNoteImportValidationError(
-                "onenote.import.no_pages_exported",
+            raise ImportValidationError(
+                "import.no_pages_exported",
                 f"OneNote Desktop hat keine Seiten aus dem Paket exportiert.{detail}",
                 details={"packagePath": str(package_path)},
             )
         if len(raw_pages) > MAX_PAGES_PER_PACKAGE:
-            raise OneNoteImportExecutionError(
-                "onenote.import.too_many_pages",
+            raise ImportExecutionError(
+                "import.too_many_pages",
                 f"Ein Paket darf höchstens {MAX_PAGES_PER_PACKAGE} Seiten enthalten.",
                 details={"pages": len(raw_pages)},
             )
@@ -708,8 +587,8 @@ class OneNoteLocalImporter:
             )
 
         if not pages:
-            raise OneNoteImportValidationError(
-                "onenote.import.no_pages_importable",
+            raise ImportValidationError(
+                "import.no_pages_importable",
                 "OneNote Desktop hat keine importierbaren Seiten erzeugt.",
                 details={"packagePath": str(package_path)},
             )
@@ -724,8 +603,8 @@ class OneNoteLocalImporter:
         except OSError:
             return None
         if not self._is_within(allowed_root, candidate):
-            raise OneNoteImportExecutionError(
-                "onenote.import.path_escape",
+            raise ImportExecutionError(
+                "import.path_escape",
                 "Ein Exportpfad lag unerwartet außerhalb des temporären Exportordners.",
                 details={"exportPath": raw_path},
             )
@@ -756,233 +635,9 @@ class OneNoteLocalImporter:
         except OSError:
             return False
 
-    def _resolve_target_base(self, target_folder: str) -> Path:
-        clean = str(target_folder or "").replace("\\", "/").strip().strip("/")
-        if not clean:
-            return self.vault.vault_path
-        raw_parts = [part.strip() for part in clean.split("/") if part.strip()]
-        if clean.startswith(".") or ":" in clean or any(part.startswith(".") for part in raw_parts):
-            raise OneNoteImportValidationError(
-                "onenote.import.invalid_target_folder",
-                "Der Zielordner muss ein relativer Ordner innerhalb der NoteBase sein.",
-                details={"targetFolder": target_folder},
-            )
-        parts = [self._safe_path_token(part) for part in raw_parts]
-        if not parts:
-            return self.vault.vault_path
-        target = self.vault.vault_path.joinpath(*parts).resolve()
-        if not target.is_relative_to(self.vault.vault_path.resolve()) or target.name in {self.vault.system_root_name, self.vault.media_root_name}:
-            raise OneNoteImportValidationError(
-                "onenote.import.reserved_target_folder",
-                "System- und Medienordner können nicht als Importziel verwendet werden.",
-                details={"targetFolder": target_folder},
-            )
-        if self.vault._is_creation_locked_path(target):
-            raise OneNoteImportValidationError(
-                "onenote.import.reserved_target_folder",
-                "In daily-, tags- und tasks-Ordner kann nicht importiert werden.",
-                details={"targetFolder": target_folder},
-            )
-        target.mkdir(parents=True, exist_ok=True)
-        return target
-
-    def _planned_note_paths(self, pages: list[ImportPage], target_base: Path) -> dict[Path, Path]:
-        planned: dict[Path, Path] = {}
-        reserved: set[str] = set()
-        for page in pages:
-            notebook_dir = target_base / self._safe_path_token(page.notebook)
-            note_dir = notebook_dir
-            for section in page.section_parts:
-                note_dir = note_dir / self._safe_path_token(section)
-            if len(str(note_dir)) > MAX_NOTE_PATH_LENGTH - 30:
-                # Deep section groups would exceed the Windows path limit; keep the page in its notebook folder.
-                note_dir = notebook_dir / self._safe_path_token(page.section_parts[-1] if page.section_parts else page.notebook)
-            note_stem = self._safe_path_token(page.title, fallback="OneNote_Seite")
-            room = MAX_NOTE_PATH_LENGTH - len(str(note_dir)) - len("/_99.md")
-            if room < len(note_stem):
-                note_stem = note_stem[: max(room, 12)].rstrip("_-") or "OneNote_Seite"
-            note_path = self._next_available_path(note_dir, note_stem, ".md", reserved)
-            planned[page.source_path] = note_path
-            reserved.add(str(note_path).lower())
-        return planned
-
-    def _wiki_target(self, note_path: Path) -> str:
-        return note_path.relative_to(self.vault.vault_path).with_suffix("").as_posix()
-
-    def _build_import_wiki_target_map(self, pages: list[ImportPage], planned_note_paths: dict[Path, Path]) -> dict[str, str]:
-        target_map: dict[str, str] = {}
-        ambiguous: set[str] = set()
-
-        def add(key: str, relative_target: str) -> None:
-            clean = _normalize_wiki_compare(key)
-            if not clean or clean in ambiguous:
-                return
-            existing = target_map.get(clean)
-            if existing and existing != relative_target:
-                target_map.pop(clean, None)
-                ambiguous.add(clean)
-                return
-            target_map[clean] = relative_target
-
-        for page in pages:
-            note_path = planned_note_paths.get(page.source_path)
-            if not note_path:
-                continue
-            relative_target = self._wiki_target(note_path)
-            add(page.title, relative_target)
-            add(self._safe_path_token(page.title), relative_target)
-        return target_map
-
-    def _scan_existing_notes(self) -> dict[str, str]:
-        """Collects earlier OneNote imports (page id -> wiki target) and all note ids already in use."""
-        found: dict[str, str] = {}
-        root = self.vault.vault_path
-        for directory, dir_names, file_names in os.walk(root):
-            dir_names[:] = [name for name in dir_names if not name.startswith(".")]
-            for file_name in file_names:
-                if not file_name.lower().endswith(".md"):
-                    continue
-                path = Path(directory) / file_name
-                try:
-                    with path.open("r", encoding="utf-8", errors="ignore") as stream:
-                        head = stream.read(8192)
-                except OSError:
-                    continue
-                if not head.startswith("---"):
-                    continue
-                id_match = _FRONTMATTER_ID_PATTERN.search(head)
-                if id_match:
-                    self._used_note_ids.add(id_match.group(1))
-                page_match = _FRONTMATTER_PAGE_ID_PATTERN.search(head)
-                if page_match:
-                    found[page_match.group(1).lower()] = path.relative_to(root).with_suffix("").as_posix()
-        return found
-
-    def _import_page(self, page: ImportPage, note_path: Path, resolver: "_LinkResolver") -> tuple[Path, int, list[str]]:
-        root = _parse_page_xml(page.source_path)
-        media_dir = self.vault.note_media_directory(note_path)
-        media_refs, image_count = self._import_page_images(page, media_dir)
-        attachment_refs, attachment_count = self._import_page_attachments(page, media_dir)
-        converted = _PageConverter(root, media_refs, attachment_refs, resolver).convert()
-        body = _rewrite_wikilinks_to_relative_paths(converted.body, resolver.title_map) or EMPTY_PAGE_BODY
-
-        now = datetime.now().astimezone()
-        created = converted.created or now
-        updated = converted.updated or created
-        note_id = self._unique_note_id(created)
-        frontmatter: dict[str, Any] = {
-            "id": note_id,
-            "node_id": note_id,
-            "title": page.title,
-            "type": "note",
-            "created_at": created.isoformat(timespec="seconds"),
-            "updated_at": updated.isoformat(timespec="seconds"),
-            "onenote_notebook": page.notebook,
-            "onenote_section": "/".join(page.section_parts),
-        }
-        if page.page_link_id:
-            frontmatter["onenote_page_id"] = page.page_link_id
-        if converted.page_level > 1:
-            frontmatter["onenote_page_level"] = converted.page_level
-        if len(converted.authors) > 1:
-            frontmatter["onenote_authors"] = converted.authors
-        # The vault normalizer derives tags_auto/related_auto and fills the remaining default fields.
-        document, _meta = self.vault.normalize_note_markdown_text(
-            text=dump_markdown(frontmatter, body),
-            path=note_path,
-            touch_updated=False,
-            previous_status="open",
-        )
-        atomic_write_text(note_path, document)
-        self.discovered_tags.update(converted.tags)
-
-        warnings: list[str] = []
-        if converted.ink_count:
-            warnings.append(f"Seite „{page.location}“: {converted.ink_count} Freihandelement(e) (Zeichnungen, Handschrift) wurden nicht übernommen.")
-        if converted.missing_media:
-            warnings.append(f"Seite „{page.location}“: {converted.missing_media} Bild(er) oder Anhang/Anhänge fehlen und sind in der Notiz markiert.")
-        return note_path, image_count + attachment_count, warnings
-
-    def _unique_note_id(self, created: datetime) -> str:
-        for _attempt in range(64):
-            candidate = make_note_id(created)
-            if candidate not in self._used_note_ids:
-                self._used_note_ids.add(candidate)
-                return candidate
-        candidate = f"nt_{created:%Y%m%d_%H%M%S}_{uuid.uuid4().hex[:8]}"
-        self._used_note_ids.add(candidate)
-        return candidate
-
-    def _import_page_images(self, page: ImportPage, media_dir: Path) -> tuple[dict[str, str], int]:
-        media_refs: dict[str, str] = {}
-        imported = 0
-        for index, (callback_id, b64_path) in enumerate(page.binary_objects.items(), start=1):
-            try:
-                payload = _read_base64_file(b64_path)
-            except (OSError, ValueError):
-                continue
-            suffix = _image_suffix_from_bytes(payload)
-            target_path = self._next_available_path(media_dir, f"image_{index:03d}", suffix)
-            atomic_write_bytes(target_path, payload)
-            media_refs[callback_id] = self._media_link(target_path)
-            imported += 1
-        return media_refs, imported
-
-    def _import_page_attachments(self, page: ImportPage, media_dir: Path) -> tuple[dict[int, tuple[str, str]], int]:
-        refs: dict[int, tuple[str, str]] = {}
-        imported = 0
-        for ordinal, exported in sorted(page.attachments.items()):
-            try:
-                if exported.path.stat().st_size > MAX_ATTACHMENT_BYTES:
-                    continue
-                payload = exported.path.read_bytes()
-            except OSError:
-                continue
-            suffix = exported.path.suffix.lower() if re.fullmatch(r"\.[a-z0-9]{1,10}", exported.path.suffix.lower()) else ".bin"
-            stem = self._safe_path_token(Path(exported.name).stem, fallback=f"Anhang_{ordinal}")
-            target_path = self._next_available_path(media_dir, stem, suffix)
-            atomic_write_bytes(target_path, payload)
-            refs[ordinal] = (exported.name, self._media_link(target_path))
-            imported += 1
-        return refs, imported
-
-    def _media_link(self, target_path: Path) -> str:
-        return f"/{target_path.relative_to(self.vault.vault_path).as_posix()}"
-
-    def _next_available_path(self, directory: Path, stem: str, suffix: str, reserved: set[str] | None = None) -> Path:
-        clean_stem = stem or "item"
-        clean_suffix = suffix if suffix.startswith(".") else f".{suffix}"
-        candidate = directory / f"{clean_stem}{clean_suffix}"
-        counter = 2
-        reserved = reserved or set()
-        while candidate.exists() or str(candidate).lower() in reserved:
-            candidate = directory / f"{clean_stem}_{counter}{clean_suffix}"
-            counter += 1
-        return candidate
-
-    def _write_report(self, sources: list[Path], target_folder: str, result: ImportResult) -> str:
-        report_dir = self.vault.system_path / "imports" / "onenote"
-        report_path = report_dir / f"import_{datetime.now():%Y%m%d_%H%M%S}_{uuid.uuid4().hex[:4]}.json"
-        payload = {
-            "created_at": datetime.now().astimezone().isoformat(timespec="seconds"),
-            "sources": [str(source) for source in sources],
-            "target_folder": target_folder,
-            "result": result.as_dict() | {"reportPath": ""},
-        }
-        atomic_write_text(report_path, json.dumps(payload, indent=2, ensure_ascii=False))
-        return report_path.relative_to(self.vault.vault_path).as_posix()
-
     def _safe_display_name(self, value: str) -> str:
         clean = " ".join(str(value or "").replace("_", " ").split())
         return clean or "OneNote"
-
-    def _safe_path_token(self, value: str, fallback: str = "OneNote") -> str:
-        token = self.vault._safe_entry_name(" ".join(str(value or "").split()))
-        if not token:
-            return fallback
-        if token.split(".", 1)[0].upper() in _WINDOWS_RESERVED_NAMES:
-            token = f"{token}_"
-        return token
 
     def _progress(self, phase: str, processed: int, total: int, current_path: str | None) -> None:
         if self.progress_callback:
@@ -1009,18 +664,23 @@ def _onenote_desktop_available() -> bool:
 
 
 class _LinkResolver:
-    def __init__(self, page_targets: dict[str, str], title_map: dict[str, str]):
-        self.page_targets = page_targets
-        self.title_map = title_map
+    """Turns a onenote: link into a placeholder; the writer knows which pages end up where."""
 
-    def resolve(self, href: str) -> str | None:
+    def __init__(self, links: LinkPlaceholders, title_ids: dict[str, str]):
+        self.links = links
+        self.title_ids = title_ids
+
+    def link(self, href: str, label: str) -> str:
+        source_ids = []
         match = _PAGE_ID_PATTERN.search(unquote(href))
         if match:
-            target = self.page_targets.get(match.group(1).lower())
-            if target:
-                return target
+            source_ids.append(match.group(1))
         title = _onenote_wiki_target_from_href(href)
-        return self.title_map.get(_normalize_wiki_compare(title)) if title else None
+        if title and (by_title := self.title_ids.get(normalize_wiki_compare(title))):
+            source_ids.append(by_title)
+        # Links to sections or notebooks have no note to point at; keep their text.
+        fallback = wikilink(title, label) if title else label
+        return self.links.note(source_ids, label, fallback=fallback) if source_ids else fallback
 
 
 @dataclass
@@ -1060,8 +720,8 @@ class _PageConverter:
     def __init__(
         self,
         root: ET.Element,
-        media_refs: dict[str, str],
-        attachment_refs: dict[int, tuple[str, str]],
+        media_refs: dict[str, str],  # CallbackID -> asset key
+        attachment_refs: dict[int, tuple[str, str]],  # ordinal -> (name, asset key)
         resolver: _LinkResolver | None = None,
     ):
         self.root = root
@@ -1234,7 +894,7 @@ class _PageConverter:
         checked = tag.get("completed", "").lower() == "true"
         if checked or tag.get("completionDate") or symbol in _TODO_TAG_SYMBOLS or _TODO_TAG_NAME_PATTERN.search(name):
             return checked, _onenote_timestamp(tag.get("creationDate")), _onenote_timestamp(tag.get("completionDate"))
-        key = _onenote_tag_key(name)
+        key = tag_token(name)
         if key:
             self.tags[key] = name
             if key not in tag_keys:
@@ -1292,7 +952,12 @@ class _PageConverter:
         alt = " ".join(image.get("alt", "").split())
         if not alt or _GENERATED_ALT_TEXT_PATTERN.match(alt):
             alt = "Bild"
-        return f"![{_escape_link_label(alt[:120])}]({source})"
+        return self._asset(source, alt[:120], image=True)
+
+    def _asset(self, key: str, label: str, *, image: bool) -> str:
+        if self.resolver:
+            return self.resolver.links.asset(key, label, image=image)
+        return f"{'!' if image else ''}[{escape_link_label(label)}]({key})"
 
     def _file(self, element: ET.Element) -> str:
         ref = self.attachment_refs.get(self.file_ordinals.get(id(element), 0))
@@ -1301,7 +966,7 @@ class _PageConverter:
             self.missing_media += 1
             return f"_[Anhang „{name}“ aus OneNote nicht übernommen]_"
         label, source = ref
-        return f"[{_escape_link_label(label or name)}]({source})"
+        return self._asset(source, label or name, image=False)
 
 
 def _list_marker(list_element: ET.Element) -> str:
@@ -1313,10 +978,6 @@ def _list_marker(list_element: ET.Element) -> str:
         if name == "Bullet":
             return "-"
     return "-"
-
-
-def _onenote_tag_key(name: str) -> str:
-    return normalize_tag_id(name.translate(_UMLAUT_TRANSLATION))[:60].strip("-")
 
 
 def _parse_onenote_datetime(value: Any) -> datetime | None:
@@ -1482,16 +1143,14 @@ class _InlineMarkdown(HTMLParser):
         href = _clean_optional_text(href)
         label = " ".join(label.split())
         if href.lower().startswith("onenote:"):
-            target = self.resolver.resolve(href) if self.resolver else None
-            if target:
-                return _wikilink(target, label)
+            if self.resolver:
+                return self.resolver.link(href, label)
             title = _onenote_wiki_target_from_href(href)
-            # Links to sections or notebooks have no note to point at; keep their text.
-            return _wikilink(title, label) if title else label
+            return wikilink(title, label) if title else label
         scheme = urlparse(href).scheme.lower()
         if not href or not scheme or scheme in _BLOCKED_LINK_SCHEMES:
             return label
-        return f"[{_escape_link_label(label or href)}]({_escape_markdown_link_target(href)})"
+        return f"[{escape_link_label(label or href)}]({_escape_markdown_link_target(href)})"
 
 
 def _render_runs(runs: list[_Run], *, linkify: bool) -> str:
@@ -1537,19 +1196,6 @@ def _clean_lines(text: str, *, keep_spaces: bool = False) -> str:
     return "\n".join(lines)
 
 
-def _wikilink(target: str, label: str) -> str:
-    clean_target = re.sub(r"[\[\]|\n]", " ", target).strip()
-    clean_label = " ".join(re.sub(r"[\[\]\n]", " ", label.replace("|", "/").replace("**", "").replace("~~", "").replace("`", "")).split())
-    normalized_label = _normalize_wiki_compare(clean_label)
-    if (
-        not clean_label
-        or normalized_label == _normalize_wiki_compare(clean_target)
-        or normalized_label == _normalize_wiki_compare(clean_target.rsplit("/", 1)[-1])
-    ):
-        return f"[[{clean_target}]]"
-    return f"[[{clean_target}|{clean_label}]]"
-
-
 def _linkify_plain_urls(markdown: str) -> str:
     def replace(match: re.Match[str]) -> str:
         url = match.group(0)
@@ -1560,10 +1206,6 @@ def _linkify_plain_urls(markdown: str) -> str:
         return f"[{url}]({_escape_markdown_link_target(url)}){trailing}"
 
     return re.sub(r"(?<![\[(<])https?://[^\s<>\]]+", replace, markdown)
-
-
-def _escape_link_label(label: str) -> str:
-    return label.replace("[", "\\[").replace("]", "\\]")
 
 
 def _escape_markdown_link_target(target: str | None) -> str:
@@ -1583,34 +1225,24 @@ def _onenote_wiki_target_from_href(href: str | None) -> str:
     return title[:160]
 
 
-def _normalize_wiki_compare(value: str | None) -> str:
-    clean = _clean_optional_text(value).replace("\\", "/")
-    clean = clean[:-3] if clean.lower().endswith(".md") else clean
-    return clean.lower()
-
-
-def _rewrite_wikilinks_to_relative_paths(markdown: str, target_map: dict[str, str]) -> str:
-    """Points wikilinks typed as page titles ("[[Seite]]") at the imported note path."""
-    if not markdown:
-        return markdown
+def _link_typed_wikilinks(markdown: str, links: LinkPlaceholders, title_ids: dict[str, str]) -> str:
+    """Points wikilinks typed as page titles ("[[Seite]]") at the imported note."""
 
     def replace(match: re.Match[str]) -> str:
         raw = match.group(1).strip()
         if not raw:
             return match.group(0)
         target, separator, alias = raw.partition("|")
-        clean_target = _normalize_wiki_compare(target)
-        relative_target = target_map.get(clean_target)
+        clean_target = normalize_wiki_compare(target)
+        source_id = title_ids.get(clean_target)
         clean_alias = _clean_optional_text(alias)
-        if not relative_target:
-            if separator and clean_alias and _normalize_wiki_compare(clean_alias) == clean_target:
+        if not source_id:
+            if separator and clean_alias and normalize_wiki_compare(clean_alias) == clean_target:
                 return f"[[{_clean_optional_text(target)}]]"
             return match.group(0)
-        if separator and clean_alias:
-            return _wikilink(relative_target, clean_alias)
-        return _wikilink(relative_target, target)
+        return links.note([source_id], clean_alias if separator and clean_alias else target, fallback=match.group(0))
 
-    return re.sub(r"\[\[([^\[\]\n]+)\]\]", replace, markdown)
+    return transform_prose(markdown, lambda part: re.sub(r"\[\[([^\[\]\n]+)\]\]", replace, part))
 
 
 def _read_base64_file(path: Path) -> bytes:

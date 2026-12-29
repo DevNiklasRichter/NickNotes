@@ -64,9 +64,9 @@ CONTRACT_SYNC_MODEL_MAP: dict[str, str] = {
     "NoteGroupMoveResponse": "NoteGroupMoveResponse",
     "NoteFavoritesResponse": "NoteFavoritesResponse",
     "NoteMutationResponse": "NoteMutationResponse",
-    "OneNoteImportPreviewResponse": "OneNoteImportPreviewResponse",
-    "OneNoteImportResponse": "OneNoteImportResponse",
-    "OneNoteImportStatusResponse": "OneNoteImportStatusResponse",
+    "ImportPreviewResponse": "ImportPreviewResponse",
+    "ImportResponse": "ImportResponse",
+    "ImportStatusResponse": "ImportStatusResponse",
     "NoteAddResponse": "NoteAddResponse",
     "ErrorPayload": "ErrorPayload",
     "ErrorResponse": "ErrorResponse",
@@ -557,26 +557,36 @@ class NoteMutationResponse(_ContractModel):
     deletedPath: str = ""
 
 
-class OneNoteImportPreviewResponse(_ContractModel):
-    notebooks: int = 0
-    sections: int = 0
-    pages: int = 0
-    mediaCandidates: int = 0
-    unsupportedFiles: int = 0
+class ImportPreviewResponse(_ContractModel):
+    sourceName: str = ""
+    sources: list[str] = Field(default_factory=list)
+    notes: int | None = None
+    attachments: int | None = None
+    tags: int | None = None
     warnings: list[str] = Field(default_factory=list)
-    pagesPreview: list[dict[str, Any]] = Field(default_factory=list)
 
 
-class OneNoteImportResponse(_ContractModel):
+class ImportSummary(_ContractModel):
+    importedNotes: int = 0
+    skippedNotes: int = 0
+    skippedDuplicates: int = 0
+    mediaFiles: int = 0
+    warnings: list[str] = Field(default_factory=list)
+    createdNotes: list[str] = Field(default_factory=list)
+    reportPath: str = ""
+    targetFolder: str = ""
+
+
+class ImportResponse(_ContractModel):
     counts: VaultCounts = Field(default_factory=VaultCounts)
     tagGroups: list[dict[str, Any]] = Field(default_factory=list)
     groups: list[dict[str, Any]] = Field(default_factory=list)
     graphStatus: dict[str, Any] = Field(default_factory=dict)
-    import_data: dict[str, Any] = Field(default_factory=dict, alias="import")
+    import_data: ImportSummary = Field(default_factory=ImportSummary, alias="import")
     indexed: dict[str, Any] = Field(default_factory=dict)
 
 
-class OneNoteImportStatusResponse(OperationStatusResponse):
+class ImportStatusResponse(OperationStatusResponse):
     pass
 
 

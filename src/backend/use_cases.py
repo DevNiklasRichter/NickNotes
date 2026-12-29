@@ -4,6 +4,7 @@ import logging
 import hashlib
 import sqlite3
 import traceback
+from contextlib import closing
 from datetime import date, datetime
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
@@ -11,12 +12,9 @@ from typing import TYPE_CHECKING, Any
 from .config import FOCUS_DASHBOARD_NOTES_SEARCH_LIMIT
 from .nicknotes_backend.markdown_io import parse_markdown_text, snapshot_operation, MarkdownFormatError
 from .nicknotes_backend.indexer import VaultIndexer
-from .nicknotes_backend.onenote_importer import (
-    ONENOTE_TAG_GROUP_ID,
-    ONENOTE_TAG_GROUP_NAME,
-    OneNoteImportError,
-    OneNoteLocalImporter,
-)
+from .nicknotes_backend.importers import create_reader
+from .nicknotes_backend.importers.model import ImportSourceError
+from .nicknotes_backend.importers.writer import ImportWriter
 from .nicknotes_backend.projection_registry import quarantine_projection_file
 from .nicknotes_backend.vault import VaultManager
 from .errors import ConflictDomainError, InfrastructureDomainError, ValidationDomainError
@@ -279,17 +277,18 @@ class MoveNoteUseCase:
             }
 
 
-class PreviewOneNoteImportUseCase:
-    """Preview OneNote import result for selected source files."""
+class PreviewImportUseCase:
+    """Preview what an import of the selected sources would bring in."""
 
     def execute(self, service: "BackendApiService", req: Any) -> dict[str, Any]:
         vault, _indexer = service.require_loaded()
         try:
-            return OneNoteLocalImporter(vault).preview(req.source_paths)
-        except OneNoteImportError as exc:
+            with closing(create_reader(req.kind, req.source_paths, req.options, vault)) as reader:
+                return reader.preview().as_dict()
+        except ImportSourceError as exc:
             raise ValidationDomainError(
                 exc.message,
-                operation="preview_onenote_import",
+                operation="preview_import",
                 vault_id=str(vault.vault_path),
                 internal_message=exc.message,
                 error_code=exc.code,
@@ -297,8 +296,8 @@ class PreviewOneNoteImportUseCase:
             ) from exc
 
 
-class StartOneNoteImportUseCase:
-    """Run OneNote import pipeline and refresh derived projections."""
+class StartImportUseCase:
+    """Run the import pipeline and refresh derived projections."""
 
     def execute(self, service: "BackendApiService", req: Any) -> dict[str, Any]:
         vault, indexer = service.require_loaded()
@@ -308,10 +307,11 @@ class StartOneNoteImportUseCase:
             service.state.imports.update(phase=phase, processed=processed, total=total, current_path=current_path)
 
         try:
-            logger.info("Starting OneNote import for %s source(s): %s", len(req.source_paths), req.source_paths)
-            importer = OneNoteLocalImporter(vault, progress_callback=update_progress)
-            result = importer.import_sources(req.source_paths, req.target_folder)
-        except OneNoteImportError as exc:
+            logger.info("Starting %s import for %s source(s)", req.kind, len(req.source_paths))
+            reader = create_reader(req.kind, req.source_paths, req.options, vault, update_progress)
+            writer = ImportWriter(vault, reader, update_progress)
+            result = writer.run(req.source_paths, req.target_folder)
+        except ImportSourceError as exc:
             payload = exc.payload()
             service.state.imports.update(
                 phase="Import fehlgeschlagen.",
@@ -323,7 +323,7 @@ class StartOneNoteImportUseCase:
             if exc.is_validation:
                 raise ValidationDomainError(
                     exc.message,
-                    operation="start_onenote_import",
+                    operation="start_import",
                     vault_id=str(vault.vault_path),
                     internal_message=exc.message,
                     error_code=exc.code,
@@ -331,42 +331,42 @@ class StartOneNoteImportUseCase:
                 ) from exc
 
             raise InfrastructureDomainError(
-                "Unerwarteter Fehler beim OneNote-Import.",
-                operation="start_onenote_import",
+                "Unerwarteter Fehler beim Import.",
+                operation="start_import",
                 vault_id=str(vault.vault_path),
                 internal_message=exc.message,
                 error_code=exc.code,
                 details=payload,
             ) from exc
         except Exception as exc:
-            logger.exception("OneNote import failed unexpectedly")
+            logger.exception("Import failed unexpectedly")
             try:
-                error_log = Path.cwd() / ".tmp" / "onenote-import-error.log"
+                error_log = Path.cwd() / ".tmp" / "import-error.log"
                 error_log.parent.mkdir(parents=True, exist_ok=True)
                 error_log.write_text(traceback.format_exc(), encoding="utf-8")
             except OSError:
                 pass
-            detail = f"Unerwarteter Fehler beim OneNote-Import: {exc}"
+            detail = f"Unerwarteter Fehler beim Import: {exc}"
             service.state.imports.update(
                 phase="Import fehlgeschlagen.",
                 done=True,
                 error=detail,
-                error_code="onenote.import.unexpected",
+                error_code="import.unexpected",
                 error_details={"exception": str(exc)},
             )
             raise InfrastructureDomainError(
-                "Unerwarteter Fehler beim OneNote-Import.",
-                operation="start_onenote_import",
+                "Unerwarteter Fehler beim Import.",
+                operation="start_import",
                 vault_id=str(vault.vault_path),
                 internal_message=detail,
-                error_code="onenote.import.unexpected",
+                error_code="import.unexpected",
                 details={"exception": str(exc)},
             ) from exc
 
         service.state.imports.update(
             phase="NoteBase wird aktualisiert ...",
-            processed=result.get("importedPages", 0),
-            total=max(result.get("importedPages", 0), 1),
+            processed=result.get("importedNotes", 0),
+            total=max(result.get("importedNotes", 0), 1),
             current_path="",
         )
         indexed = indexer.reindex_vault(vault.vault_path)
@@ -374,15 +374,12 @@ class StartOneNoteImportUseCase:
             vault.rebuild_task_status_links(indexer)
         except OSError:
             pass
-        if importer.discovered_tags:
-            # OneNote tags arrive as {tag:onenote/...} in the notes; their definition belongs in tag_groups.json.
-            try:
-                vault.add_tag_group(ONENOTE_TAG_GROUP_ID, ONENOTE_TAG_GROUP_NAME, "", indexer)
-                for tag_id, display_name in sorted(importer.discovered_tags.items()):
-                    vault.add_tag_to_group(ONENOTE_TAG_GROUP_ID, tag_id, display_name, indexer)
-            except (OSError, ValueError):
-                logger.exception("OneNote tags could not be registered")
-        tag_groups = vault.sync_tag_groups_with_index(indexer)
+        # Tags from all imported notes go into tag_groups.json at once; the tag pages are rebuilt once.
+        try:
+            tag_groups = vault.register_tags(writer.tag_entries(), indexer)
+        except (OSError, ValueError):
+            logger.exception("Imported tags could not be registered")
+            tag_groups = vault.sync_tag_groups_with_index(indexer)
         graph_status = service.rebuild_graph_projection(vault)
         response = {
             "import": result,
@@ -394,8 +391,8 @@ class StartOneNoteImportUseCase:
         }
         service.state.imports.update(
             phase="Import abgeschlossen.",
-            processed=result.get("importedPages", 0),
-            total=max(result.get("importedPages", 0), 1),
+            processed=result.get("importedNotes", 0),
+            total=max(result.get("importedNotes", 0), 1),
             done=True,
             result=response,
         )

@@ -2809,25 +2809,6 @@ button.focus-row-title:hover:not(:disabled) {
   font-size: var(--font-label);
 }
 
-.import-page-preview {
-  display: grid;
-  gap: 0.24rem;
-}
-
-.import-page-preview div {
-  display: grid;
-  gap: 0.04rem;
-}
-
-.import-page-preview strong {
-  font-size: var(--font-label);
-}
-
-.import-page-preview span {
-  color: var(--muted);
-  font-size: var(--font-caption);
-}
-
 .capture-workspace-panel {
   border-right: none;
   max-height: none;
