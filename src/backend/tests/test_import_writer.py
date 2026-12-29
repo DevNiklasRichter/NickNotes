@@ -6,11 +6,13 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
+from src.backend import use_cases
 from src.backend.nicknotes_backend.importers import writer as writer_module
 from src.backend.nicknotes_backend.importers.model import (
     ImportedAsset,
     ImportedNote,
     ImportPreview,
+    ImportValidationError,
     LinkPlaceholders,
     NoteHead,
     tag_token,
@@ -169,6 +171,31 @@ class ImportWriterTests(unittest.TestCase):
         self.assertTrue(meta["id"].startswith("nt_"))
         self.assertEqual((meta["probe_id"], meta["probe_type"], meta["probe_status"], meta["probe_import_id"]), (5, "task", "done", "x"))
         self.assertEqual((meta["import_source"], meta["import_id"], meta["aliases"]), ("probe", "a", ["A"]))
+
+    def test_oversized_attachment_names_the_reason(self) -> None:
+        body = lambda links: links.asset("big", "video.mp4", image=False)
+        assets = [ImportedAsset("big", "video.mp4", lambda: io.BytesIO(b"x" * 2_000_000))]
+        with mock.patch.object(writer_module, "IMPORT_MAX_ATTACHMENT_BYTES", 1024 * 1024):
+            result = self.run_import({"a": {"body": body, "assets": assets}})
+        self.assertIn("*(Anhang fehlt: video.mp4)*", self.read("Ziel/a.md")[1])
+        self.assertTrue(any("video.mp4“ ist größer als 1 MB" in warning for warning in result["warnings"]))
+
+    def test_reader_is_closed_when_the_import_cannot_start(self) -> None:
+        for target, check_ready in (("../weg", None), ("Ziel", ValueError("nicht bereit"))):
+            reader = FakeReader({})
+            if check_ready:
+                reader.check_ready = mock.Mock(side_effect=check_ready)
+            with self.subTest(target=target), self.assertRaises((ValueError, ImportValidationError)):
+                ImportWriter(self.vault, reader).run([], target)
+            self.assertTrue(reader.closed)
+
+    def test_preview_closes_its_reader(self) -> None:
+        reader = FakeReader({})
+        service = mock.Mock()
+        service.require_loaded.return_value = (self.vault, None)
+        with mock.patch.object(use_cases, "create_reader", return_value=reader):
+            use_cases.PreviewImportUseCase().execute(service, mock.Mock())
+        self.assertTrue(reader.closed)
 
     def test_one_broken_note_does_not_stop_the_import(self) -> None:
         def body(_links: LinkPlaceholders) -> str:

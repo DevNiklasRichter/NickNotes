@@ -128,7 +128,8 @@ class SourceReader:
         self.max_total_bytes = max_total_bytes
         self.entries: list[SourceEntry] = []
         self.rejected: list[str] = []
-        self._read: dict[int, int] = {}
+        self._read: dict[int, int] = {}  # id(entry) -> bytes already counted
+        self._total = 0
         self._closers: list[Callable[[], None]] = []
 
     def __enter__(self) -> "SourceReader":
@@ -163,7 +164,7 @@ class SourceReader:
     def read(self, entry: SourceEntry, max_bytes: int) -> bytes:
         """Liest hoechstens `max_bytes`; ein groesserer Eintrag ist ein Fehler."""
         key = id(entry)
-        others = sum(self._read.values()) - self._read.get(key, 0)
+        others = self._total - self._read.get(key, 0)
         chunks: list[bytes] = []
         size = 0
         try:
@@ -179,6 +180,7 @@ class SourceReader:
                 raise
             raise ImportValidationError("import.invalid_archive", f"Eintrag ist beschädigt oder verschlüsselt: {entry.name}") from exc
         self._read[key] = size
+        self._total = others + size
         return b"".join(chunks)
 
     def _check_total(self, total: int) -> None:
@@ -218,7 +220,7 @@ class SourceReader:
             self._add(name, lambda info=info: archive.open(info))
 
     def _spool(self, entry: SourceEntry, target: BinaryIO) -> None:
-        used = sum(self._read.values())
+        used = self._total
         try:
             with entry._open() as source:
                 while chunk := source.read(_CHUNK_BYTES):
@@ -229,7 +231,7 @@ class SourceReader:
             if isinstance(exc, ImportValidationError):
                 raise
             raise ImportValidationError("import.invalid_archive", f"Eintrag ist beschädigt oder verschlüsselt: {entry.name}") from exc
-        self._read[id(target)] = target.tell()
+        self._total = used
         target.seek(0)
 
 

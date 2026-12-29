@@ -67,10 +67,10 @@ class ImportWriter:
 
     def run(self, source_paths: list[str], target_folder: str = "") -> dict[str, Any]:
         reader = self.reader
-        reader.check_ready()
-        target_base = self.resolve_target_base(target_folder)
-        result = ImportResult(target_folder="" if target_base == self.vault.vault_path else self._relative(target_base))
         try:
+            reader.check_ready()
+            target_base = self.resolve_target_base(target_folder)
+            result = ImportResult(target_folder="" if target_base == self.vault.vault_path else self._relative(target_base))
             self._import_notes(target_base, result)
         finally:
             reader.close()
@@ -221,7 +221,7 @@ class ImportWriter:
         if len(note.body.encode("utf-8")) > IMPORT_MAX_NOTE_BYTES:
             raise ValueError(f"Der Text ist größer als {IMPORT_MAX_NOTE_BYTES // (1024 * 1024)} MB.")
         warnings = list(note.warnings)
-        media = self._write_assets(note, self.vault.note_media_directory(note_path))
+        media = self._write_assets(note, self.vault.note_media_directory(note_path), location, warnings)
         body, missing = self._resolve_links(note.body, targets, media, location, warnings)
 
         now = datetime.now().astimezone()
@@ -272,7 +272,7 @@ class ImportWriter:
             warnings.append(f"{noun} „{location}“: {missing} Bild(er) oder Anhang/Anhänge fehlen und sind in der Notiz markiert.")
         return note_path, len(media), warnings, tags
 
-    def _write_assets(self, note: ImportedNote, media_dir: Path) -> dict[str, str]:
+    def _write_assets(self, note: ImportedNote, media_dir: Path, location: str, warnings: list[str]) -> dict[str, str]:
         links: dict[str, str] = {}
         for asset in note.assets:
             try:
@@ -281,6 +281,8 @@ class ImportWriter:
             except (OSError, ValueError, zipfile.BadZipFile, ImportSourceError):
                 continue
             if len(payload) > IMPORT_MAX_ATTACHMENT_BYTES:
+                limit = IMPORT_MAX_ATTACHMENT_BYTES // (1024 * 1024)
+                warnings.append(f"{self.reader.noun} „{location}“: Anhang „{asset.name}“ ist größer als {limit} MB und wurde nicht übernommen.")
                 continue
             original = Path(asset.name)
             suffix = original.suffix.lower()
