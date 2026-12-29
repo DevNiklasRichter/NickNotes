@@ -52,7 +52,9 @@ Neue Dokumente werden im Ordner der aktiven Notiz angelegt, bei fehlendem
 Dokumentkontext in der NoteBase-Wurzel. Das gilt auch fuer „Datei → Neu aus
 Vorlage …“. „Datei → Als Vorlage speichern …“ speichert die aktive Notiz zuerst
 und fragt vor dem Ersetzen einer gleichnamigen Vorlage. Beide Befehle haben kein
-eigenes Kuerzel und stehen auch in der App-Befehlssuche (Strg+P). Die Explorer-Icons behalten ihren
+eigenes Kuerzel und stehen auch in der App-Befehlssuche (Strg+P). Das gilt auch fuer
+„Datei → Als PDF exportieren …“: Exportiert wird die aktive Notiz samt
+ungespeicherter Aenderungen, ohne sie zu speichern. Die Explorer-Icons behalten ihren
 ausgewaehlten Ordner als Kontext. Nach Anlegen und Oeffnen wird der Editor
 fokussiert, damit unmittelbar weitergetippt werden kann.
 

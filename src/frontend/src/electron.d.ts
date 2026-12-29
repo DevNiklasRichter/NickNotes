@@ -39,6 +39,7 @@ declare global {
         hide:()=>Promise<void>
         onShown:(handler:(payload:{theme:'light'|'dark'})=>void)=>()=>void
       }
+      exportPdf?:(payload:{title:string;html:string})=>Promise<{status:'saved';path:string}|{status:'canceled'}|{status:'error';message:string}>
       getUpdateState?:()=>Promise<UpdateState>
       checkForUpdates?:()=>Promise<UpdateState>
       downloadUpdate?:()=>Promise<UpdateState>

@@ -13,6 +13,10 @@ Abschnitt der nächsten Version.
 
 ### Neu
 
+- **Als PDF exportieren**: „Datei → Als PDF exportieren …“ speichert die
+  geöffnete Notiz oder Task als PDF, mit Bildern, Tabellen, Kästchen und
+  Seitenzahlen. Exportiert wird, was du gerade siehst, auch wenn du noch nicht
+  gespeichert hast. Fehlt ein Bild, steht das im PDF und in der Statuszeile.
 - Du kannst jetzt einen Obsidian-Vault oder einen Ordner mit Markdown-Dateien
   importieren (z. B. Exporte aus Joplin, Bear oder Typora). Links zwischen
   Notizen, Tags, Bilder, Anhänge und To-dos werden übernommen; dein Ordner wird
@@ -30,6 +34,8 @@ Abschnitt der nächsten Version.
 
 ### Behoben
 
+- Tabellen behalten beim Speichern ihre Spaltenausrichtung und Schreibweise,
+  solange du sie nicht bearbeitest.
 - Wenn du eine Notiz mit Tabelle bearbeitest, bleiben Zeichen wie `\*` oder
   `\[` in den Zellen erhalten. Vorher ging der Backslash verloren, und aus
   Text konnte eine Formatierung oder ein Link werden. Im Fließtext sind diese

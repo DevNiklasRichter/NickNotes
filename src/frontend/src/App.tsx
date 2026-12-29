@@ -50,6 +50,7 @@ import { AppSettingsService } from './app/appSettingsService';
 import { NoteCaptureService } from './app/noteCaptureService';
 import { ExplorerMutationService } from './app/explorerMutationService';
 import { TagManagementService } from './app/tagManagementService';
+import { exportNotePdf } from './app/notePdfExport';
 import { useOperatorNotifications } from './app/operatorNotifications';
 import { useTaskReminders } from './app/useTaskReminders';
 import { useTagMatchWorkflowState, type TagMatchCandidate } from './app/tagMatchWorkflowState';
@@ -2629,6 +2630,19 @@ function App() {
             setMessage(daily?'Als Vorlage „Tagesnotiz“ gespeichert. Neue Tagesnotizen beginnen damit.':`Als Vorlage „${saved.saved}“ gespeichert. „Neu aus Vorlage“ legt damit neue ${tab.noteType==='task'?'Tasks':'Notizen'} an.`);
         } catch(caught) {setError(String(caught))}
     };
+    const exportPdf = async () => {
+        if(!activeTab||activeTab.kind!=='note'||activeTab.loading||!flushNoteInputs())return;
+        const tab=openTabsRef.current.find(item=>item.id===activeTab.id);
+        if(!tab)return;
+        try {
+            const document=tab.parsedDocument??parseNoteDocument(tab.content,tab.title||toNoteDisplayName(tab.path));
+            const saved=await exportNotePdf({path:tab.path,document},{backendUrl,tagGroups:mergedTagGroups});
+            if(!saved)return;
+            const missing=saved.missingImages;
+            if(missing)setWarnMessage(`Als PDF gespeichert, aber ${missing===1?'ein Bild fehlt':`${missing} Bilder fehlen`}: ${saved.path}`);
+            else setMessage(`Als PDF gespeichert: ${saved.path}`);
+        } catch(caught) {setError(caught instanceof Error?caught.message:String(caught))}
+    };
     const saveAllDocuments = async () => {
         if (!flushNoteInputs()) return;
         if(settingsDirtyRef.current && !await saveSettings())return;
@@ -2661,7 +2675,7 @@ function App() {
     };
     const openSearch = (initialQuery='') => setQuickOpen({initialQuery,vaultPath,epoch:connectionEpoch(),trigger:document.activeElement instanceof HTMLElement?document.activeElement:null});
     const commandHandlers:Record<CommandId,()=>unknown> = {
-        newNote:()=>createDocument('note'),newTask:()=>createDocument('task'),newFromTemplate:openTemplatePicker,saveAsTemplate,
+        newNote:()=>createDocument('note'),newTask:()=>createDocument('task'),newFromTemplate:openTemplatePicker,saveAsTemplate,exportPdf,
         openNote:()=>vaultLoaded?openSearch():pickAndOpenVault(),commandPalette:()=>openSearch('>'),openVault:pickAndOpenVault,newVault:createVault,daily:openOrCreateTodayDaily,
         save:()=>settingsDialogOpen?saveSettings():activeTab?saveTab(activeTab.path):undefined,saveAll:saveAllDocuments,deleteNote:deleteCurrentDocument,
         closeTab:()=>activeTab?closeEditorTab(activeTab.id):undefined,settings:openSettingsDialog,
@@ -2689,6 +2703,7 @@ function App() {
         if(spec.id==='save')enabled=settingsDialogOpen||Boolean(activeTab?.kind==='note'&&!activeTab.readOnly&&!activeTab.loading);
         if(spec.id==='saveAll')enabled=settingsDirty||openTabs.some(tab=>tab.kind==='note'&&!tab.readOnly);
         if(spec.id==='deleteNote'||spec.id==='saveAsTemplate')enabled=Boolean(activeTab?.kind==='note'&&!activeTab.readOnly&&!activeTab.loading);
+        if(spec.id==='exportPdf')enabled=Boolean(activeTab?.kind==='note'&&!activeTab.loading);
         if(['find','format'].includes(spec.id))enabled=Boolean(activeTab?.kind==='note'&&editorPanelOpen)||capturePanelOpen&&vaultLoaded;
         let disabledReason:string|undefined;
         if(!enabled){
@@ -2699,6 +2714,7 @@ function App() {
             else if(['closeTab','closeOthers','closeAll','nextTab','previousTab'].includes(spec.id))disabledReason='Keine Ansicht geöffnet.';
             else if(['find','format'].includes(spec.id))disabledReason='Eine Notiz oder Schnellerfassung öffnen.';
             else if(activeTab?.loading)disabledReason='Die Notiz wird noch geladen.';
+            else if(spec.id==='exportPdf')disabledReason='Zuerst eine Notiz öffnen.';
             else if(activeTab?.readOnly)disabledReason='Diese Notiz ist schreibgeschützt.';
             else disabledReason='Eine bearbeitbare Notiz öffnen.';
         }

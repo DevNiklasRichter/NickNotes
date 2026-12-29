@@ -1,4 +1,4 @@
-import { app, BrowserWindow, Menu, Tray, dialog, globalShortcut, ipcMain, nativeImage, nativeTheme, screen, shell, protocol, net } from 'electron'
+import { app, BrowserWindow, Menu, Tray, dialog, globalShortcut, ipcMain, nativeImage, nativeTheme, screen, shell, protocol, net, session } from 'electron'
 import fs from 'node:fs'
 import path from 'node:path'
 import process from 'node:process'
@@ -10,6 +10,7 @@ import {createBackendService} from './backend-service.mjs'
 import {CAPTURE_SHORTCUTS, DesktopSettingsStore, OVERVIEW_TIMES, shortcutLabel} from './desktop-settings.mjs'
 import {createQuickCaptureWindow} from './quick-capture-window.mjs'
 import {createStartupTask} from './startup-task.mjs'
+import {createPdfExport} from './pdf-export.mjs'
 import {resolveMediaFile} from './media-path.mjs'
 
 const __filename = fileURLToPath(import.meta.url)
@@ -458,6 +459,10 @@ app.whenReady().then(async () => {
 
     return result.filePaths
   })
+
+  const exportPdf=createPdfExport({BrowserWindow,session,dialog,writeFile:fs.promises.writeFile,
+    defaultFolder:()=>app.getPath('documents'),parent:()=>mainWindow})
+  handle('note:exportPdf', (_event,payload) => exportPdf(payload))
 
   handle('backend:token', async () => {await backendReadyPromise;return API_TOKEN}, {quickCaptureAllowed:true})
   handle('backend:status', () => backendStatus)

@@ -38,9 +38,10 @@ const feedback = process.argv.includes('--feedback')
 const focusView = process.argv.includes('--focus')
 const quickCaptureView = process.argv.includes('--quick-capture')
 const templatesView = process.argv.includes('--templates')
+const pdfView = process.argv.includes('--pdf')
 const reviewFromArg = process.argv.slice(2).find(arg => /^--review-from=\d+$/.test(arg))
 const reviewFrom = reviewFromArg ? Number(reviewFromArg.split('=')[1]) : 1
-if (process.argv.slice(2).some(arg => !['--review','--edges-only','--foundations','--menus','--tags','--graph','--editor-menus','--sidebar-menus','--suggestions','--create-dialog','--tag-matching','--settings-dialog','--filters','--properties','--tooltips','--search-commands','--writing-mode','--feedback','--inline','--whats-new','--focus','--quick-capture','--templates'].includes(arg) && arg !== reviewFromArg)) throw new Error('Usage: npm run ux:baseline -- [--review] [--review-from=N] [--edges-only] [--foundations] [--menus] [--tags] [--graph] [--editor-menus] [--sidebar-menus] [--suggestions] [--create-dialog] [--tag-matching] [--settings-dialog] [--filters] [--properties] [--tooltips] [--search-commands] [--writing-mode] [--feedback] [--inline] [--whats-new] [--focus] [--quick-capture] [--templates]')
+if (process.argv.slice(2).some(arg => !['--review','--edges-only','--foundations','--menus','--tags','--graph','--editor-menus','--sidebar-menus','--suggestions','--create-dialog','--tag-matching','--settings-dialog','--filters','--properties','--tooltips','--search-commands','--writing-mode','--feedback','--inline','--whats-new','--focus','--quick-capture','--templates','--pdf'].includes(arg) && arg !== reviewFromArg)) throw new Error('Usage: npm run ux:baseline -- [--review] [--review-from=N] [--edges-only] [--foundations] [--menus] [--tags] [--graph] [--editor-menus] [--sidebar-menus] [--suggestions] [--create-dialog] [--tag-matching] [--settings-dialog] [--filters] [--properties] [--tooltips] [--search-commands] [--writing-mode] [--feedback] [--inline] [--whats-new] [--focus] [--quick-capture] [--templates] [--pdf]')
 const input = review ? createInterface({input: process.stdin, output: process.stdout}) : null
 const report = {
   sourceCommit: null, startedAt: new Date().toISOString(),
@@ -2411,6 +2412,50 @@ async function runPaletteCommand(label) {
   await searchCommand(label).click()
 }
 
+async function verifyPdfExport() {
+  await windowSize(1280, 800)
+  await theme('dark')  // the page must stay black on white
+  fs.mkdirSync(path.join(vaultPath, '.media'), {recursive: true})
+  fs.copyFileSync(path.join(root, 'build', 'icon.png'), path.join(vaultPath, '.media', 'skizze.png'))
+  const filler = Array.from({length: 30}, (_, index) => `Absatz ${index + 1}: Dieser Text füllt die Seite, damit der Umbruch sichtbar wird.`).join('\n\n')
+  const planPath = await createNote('Projektplan', ['# Projektplan', 'Ziel ist ein **klarer** Plan mit *wenig* Aufwand.\nZweite Zeile, siehe [[Recherche-01]] und [Beispiel](https://example.org).',
+    '## Aufgaben', '- [x] Entwurf schreiben\n- [ ] Rückmeldung einholen\n  - [ ] Termin finden\n- Punkt ohne Kästchen', '1. Erstens\n2. Zweitens',
+    '## Zahlen', '| Posten | Betrag |\n| --- | ---: |\n| Papier | 12,50 |\n| Stifte |  |', '> Ein Zitat\n> über zwei Zeilen', '```js\nif (fertig) {\n  feiern()\n}\n```',
+    '![Skizze](.media/skizze.png){width=160 height=160}', '![Fehlt](.media/gibt-es-nicht.png)', '## Langer Teil', filler].join('\n\n') + '\n')
+  await page.reload()
+  await expect(page.locator('.activity-rail')).toBeVisible()
+  await openNote('Projektplan')
+  const editor = page.locator('.note-body-editor .cm-content').first()
+  await editor.click()
+  await page.keyboard.press('Control+Home')
+  await page.keyboard.type('Noch nicht gespeichert. ')
+  const target = path.join(scratch, 'Projektplan.pdf')
+  await app.evaluate(({dialog}, filePath) => {
+    globalThis.pdfDialogs = []
+    dialog.showSaveDialog = async (_window, options) => {
+      globalThis.pdfDialogs.push(options.defaultPath)
+      return globalThis.pdfDialogs.length === 1 ? {canceled: true, filePath: ''} : {canceled: false, filePath}
+    }
+  }, target)
+  await runPaletteCommand('Als PDF exportieren …')
+  await expect.poll(() => app.evaluate(() => globalThis.pdfDialogs.length)).toBe(1)
+  assert.ok(!fs.existsSync(target), 'Cancelling the dialog writes nothing')
+  await runPaletteCommand('Als PDF exportieren …')
+  await expect(page.locator('.status-bar')).toContainText('ein Bild fehlt')
+  const [, suggested] = await app.evaluate(() => globalThis.pdfDialogs)
+  assert.equal(path.basename(suggested), 'Projektplan.pdf')
+  const pdf = fs.readFileSync(target)
+  assert.equal(pdf.subarray(0, 5).toString('latin1'), '%PDF-')
+  assert.ok((pdf.toString('latin1').match(/\/Type\s*\/Page\b/g) ?? []).length >= 2, 'A long note spans several pages')
+  assert.equal(await app.evaluate(({BrowserWindow}) => BrowserWindow.getAllWindows().length), 1, 'The hidden print window is gone')
+  await capture('pdf-export-dark', 'Als PDF exportieren: the status bar names the file and the missing image')
+  await page.keyboard.press('Control+s')
+  await expect.poll(() => fs.readFileSync(planPath, 'utf8')).toContain('Noch nicht gespeichert.')
+  assert.ok(fs.readFileSync(planPath, 'utf8').includes('| --- | ---: |'), 'Exporting and saving keep an untouched table as written')
+  report.checks.pdfExport = true
+  await openNote('Arbeitsnotiz')  // the shared tail continues with this note
+}
+
 async function verifyTemplates() {
   await windowSize(1280, 800)
   await theme('light')
@@ -2836,6 +2881,7 @@ try {
     if (focusView) await verifyFocus()
     if (quickCaptureView) await verifyQuickCapture()
     if (templatesView) await verifyTemplates()
+    if (pdfView) await verifyPdfExport()
 
     await page.locator('.note-body-editor .cm-content').first().click()
     await page.keyboard.press('Control+o')
