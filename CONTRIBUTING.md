@@ -16,6 +16,10 @@ und vorhandene Konzepte erweitern. Neue Features zunächst in einem Issue kläre
 
 Voraussetzungen: Windows, Node.js 24.14.x mit npm und Python 3.13.
 
+Nur für den OneNote-Import braucht es zusätzlich Rust (rustup): einmal
+`npm run build:onenote-reader` ausführen. Ohne das laufen App und Tests, die
+Tests mit dem echten Leser werden lokal übersprungen (in der CI nicht).
+
 ```powershell
 python -m venv .venv
 .\.venv\Scripts\Activate.ps1

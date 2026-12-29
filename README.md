@@ -87,7 +87,7 @@ zentral in `.system/tag_groups.json` gepflegt. Jeder Tag bekommt eine eigene Üb
 - **Geteilte Ansicht** mit mehreren Editorgruppen und Registerkarten
 - **Absturzsicher**: Entwürfe, Tags und Task-Abschlüsse sind gegen Abbrüche mitten im Schreiben geschützt;
   gelöschte NoteBases landen im Windows-Papierkorb
-- **Import für den Umstieg**: Obsidian-Vaults, Markdown-Ordner, Notion (HTML-Export), Evernote (ENEX), Google Keep (Takeout) und OneNote, mit Links, Tags und Anhängen
+- **Import für den Umstieg**: Obsidian-Vaults, Markdown-Ordner, Notion (HTML-Export), Evernote (ENEX), Google Keep (Takeout) und OneNote (ohne installiertes OneNote), mit Links, Tags und Anhängen
 - **Komplett per Tastatur bedienbar**, mit Befehlsübersicht auf **F1** – siehe [Tastatur und Menüs](doc/keyboard-and-menus.md)
 - **Updates auf Wunsch**: signierte Pakete prüfen auf neue stabile Versionen, installiert wird nur nach deiner Bestätigung
 
@@ -152,6 +152,7 @@ Die Details stehen in der [Architektur](doc/PROJECT_ARCHITECTURE.md).
 | Desktop | Electron |
 | Backend | Python, FastAPI, Uvicorn |
 | Suche und Projektionen | SQLite mit FTS5 |
+| OneNote-Leser | Rust ([onenote_parser](https://github.com/msiemens/onenote.rs)), eigener Prozess |
 | Agentenzugang | Model Context Protocol (MCP) über Streamable HTTP |
 | Paketierung | electron-builder, Windows-Installer (NSIS) |
 

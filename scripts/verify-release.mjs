@@ -33,7 +33,7 @@ export function verifyRelease(root){
   const updateConfig=parse(fs.readFileSync(path.join(appDir,'resources/app-update.yml'),'utf8'))
   const publishers=Array.isArray(updateConfig.publisherName)?updateConfig.publisherName:[updateConfig.publisherName]
   if(!config.updatesEnabled||!config.publisherName||publishers.length!==1||publishers[0]!==config.publisherName)throw new Error('Signed update configuration is missing.')
-  const signedFiles=[path.join(directory,installer),path.join(appDir,'NickNotes.exe'),path.join(appDir,'resources/backend/nicknotes-backend.exe')]
+  const signedFiles=[path.join(directory,installer),path.join(appDir,'NickNotes.exe'),path.join(appDir,'resources/backend/nicknotes-backend.exe'),path.join(appDir,'resources/backend/onenote-reader.exe')]
   if(updateConfig.private===true||updateConfig.token||updateConfig.requestHeaders)throw new Error('Public update configuration must not include credentials or a private feed.')
   const powershell=path.join(process.env.SystemRoot||'C:\\Windows','System32','WindowsPowerShell','v1.0','powershell.exe')
   const env={...process.env,NICKNOTES_EXPECTED_PUBLISHER:config.publisherName,NICKNOTES_SIGNED_FILES:JSON.stringify(signedFiles)}

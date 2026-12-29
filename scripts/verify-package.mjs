@@ -2,6 +2,7 @@ import fs from 'node:fs'
 import path from 'node:path'
 import assert from 'node:assert/strict'
 import crypto from 'node:crypto'
+import {spawnSync} from 'node:child_process'
 import {listPackage,extractFile} from '@electron/asar'
 import {readFuses} from './electron-fuses.mjs'
 const root=path.resolve(import.meta.dirname,'..')
@@ -36,6 +37,9 @@ function walk(folder){return fs.readdirSync(folder,{withFileTypes:true}).flatMap
 const installed=walk(base).map(file=>({path:path.relative(base,file).replaceAll('\\','/'),bytes:fs.statSync(file).size,sha256:crypto.createHash('sha256').update(fs.readFileSync(file)).digest('hex')}))
 for(const file of installed)assert.ok(!/(^|\/)(\.venv|__pycache__|tests)(\/|$)|asterion/i.test(file.path),`Unexpected installed file: ${file.path}`)
 assert.ok(installed.some(file=>file.path==='resources/backend/nicknotes-backend.exe'))
+// Without arguments the reader only prints its usage: proves that it is there and starts.
+const reader=spawnSync(path.join(base,'resources/backend/onenote-reader.exe'),[],{encoding:'utf8',windowsHide:true,timeout:30000})
+assert.match(reader.stderr??'',/usage: onenote-reader/,'The OneNote reader is missing or does not start.')
 // Must match electronFuses in electron-builder.yml; Electron only reads them from the executable.
 const fuses=readFuses(path.join(base,'NickNotes.exe'))
 for(const [name,expected] of Object.entries({runAsNode:false,enableNodeOptionsEnvironmentVariable:false,enableNodeCliInspectArguments:false,onlyLoadAppFromAsar:true,enableEmbeddedAsarIntegrityValidation:true}))
