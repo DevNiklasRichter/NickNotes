@@ -24,6 +24,10 @@ IMPORT_MAX_SOURCE_PATH_LENGTH = 240
 # Evernote writes one file per notebook; they are streamed, so they may be large.
 IMPORT_MAX_ENEX_SOURCES = 200
 IMPORT_MAX_ENEX_BYTES = 8 * 1024 * 1024 * 1024
+# A Google Takeout may hold other services; only notes and their attachments are read.
+IMPORT_MAX_TAKEOUT_SOURCES = 200
+IMPORT_MAX_TAKEOUT_BYTES = 50 * 1024 * 1024 * 1024
+IMPORT_MAX_TAKEOUT_ENTRIES = 500_000
 IMPORT_MAX_ARCHIVE_ENTRIES = 50_000
 IMPORT_MAX_ARCHIVE_BYTES = 10 * 1024 * 1024 * 1024
 IMPORT_MAX_NOTE_BYTES = 5 * 1024 * 1024

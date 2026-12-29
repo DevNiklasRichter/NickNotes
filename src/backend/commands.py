@@ -194,7 +194,7 @@ class NotionImportOptions(BaseModel):
 
 class ImportRequest(BaseModel):
     """One import source kind; `options` is validated per kind."""
-    kind: Literal["evernote", "markdown", "notion", "onenote"]
+    kind: Literal["evernote", "keep", "markdown", "notion", "onenote"]
     source_paths: list[str] = Field(default_factory=list, alias="sourcePaths")
     target_folder: str = Field(default="", alias="targetFolder")
     options: NotionImportOptions | NoImportOptions = Field(default_factory=dict, validate_default=True)

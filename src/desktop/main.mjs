@@ -95,6 +95,10 @@ const updates=createUpdateService({
   },
 })
 const IMPORT_DIALOGS = {
+  keep: {
+    properties: ['openFile', 'multiSelections'],
+    filters: [{name: 'Google Takeout (ZIP)', extensions: ['zip']}],
+  },
   evernote: {
     properties: ['openFile', 'multiSelections'],
     filters: [{name: 'Evernote-Export (ENEX)', extensions: ['enex']}],

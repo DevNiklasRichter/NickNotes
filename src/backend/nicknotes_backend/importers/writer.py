@@ -163,6 +163,7 @@ class ImportWriter:
         fallback_stem = f"{label}_{self.reader.noun}"
         planned: dict[str, Path] = {}
         reserved: set[str] = set()
+        counters: dict[str, int] = {}
         for head in heads:
             folders = [safe_path_token(self.vault, part, label) for part in head.folder]
             # "daily", "tags" and "tasks" belong to NickNotes; tag pages are even rebuilt from scratch.
@@ -176,7 +177,7 @@ class ImportWriter:
             room = MAX_NOTE_PATH_LENGTH - len(str(note_dir)) - len("/_99.md")
             if room < len(note_stem):
                 note_stem = note_stem[: max(room, 12)].rstrip("_-") or fallback_stem
-            note_path = self._next_available_path(note_dir, note_stem, ".md", reserved)
+            note_path = self._next_available_path(note_dir, note_stem, ".md", reserved, counters)
             planned[head.source_id] = note_path
             reserved.add(str(note_path).lower())
         return planned
@@ -343,13 +344,24 @@ class ImportWriter:
         self._used_note_ids.add(candidate)
         return candidate
 
-    def _next_available_path(self, directory: Path, stem: str, suffix: str, reserved: set[str] | None = None) -> Path:
+    def _next_available_path(
+        self,
+        directory: Path,
+        stem: str,
+        suffix: str,
+        reserved: set[str] | None = None,
+        counters: dict[str, int] | None = None,
+    ) -> Path:
+        """`counters` remembers where the search ended, so that many equal names do not cost quadratic time."""
         candidate = directory / f"{stem}{suffix}"
-        counter = 2
-        reserved = reserved or set()
-        while candidate.exists() or str(candidate).lower() in reserved:
+        key = str(candidate).lower()
+        counter = counters.get(key, 2) if counters is not None else 2
+        reserved = reserved if reserved is not None else set()
+        while str(candidate).lower() in reserved or candidate.exists():
             candidate = directory / f"{stem}_{counter}{suffix}"
             counter += 1
+        if counters is not None:
+            counters[key] = counter
         return candidate
 
     def _write_report(self, sources: list[str], target_folder: str, result: ImportResult) -> str:
