@@ -22,6 +22,14 @@ electronLanguages: [de, en-US]
 # Current Windows SDK tools (makeappx, rcedit, signtool); the legacy 2019 bundle no longer starts on current Windows.
 toolsets:
   winCodeSign: 1.1.0
+# The packaged app never runs as plain Node and takes no debugger switches; it only loads its own app.asar.
+# scripts/verify-package.mjs checks these values in the built executable.
+electronFuses:
+  runAsNode: false
+  enableNodeOptionsEnvironmentVariable: false
+  enableNodeCliInspectArguments: false
+  onlyLoadAppFromAsar: true
+  enableEmbeddedAsarIntegrityValidation: true
 win:
   icon: build/icon.ico
   target:

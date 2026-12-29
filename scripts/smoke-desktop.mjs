@@ -4,12 +4,18 @@ import path from 'node:path'
 import {spawnSync} from 'node:child_process'
 import assert from 'node:assert/strict'
 import {extractFile} from '@electron/asar'
+import {writeFuse} from './electron-fuses.mjs'
 const root=path.resolve(import.meta.dirname,'..')
 const scratch=fs.mkdtempSync(path.join(root,'.tmp','desktop-smoke-'))
 const profile=path.join(scratch,'profile'),foreign=path.join(scratch,'foreign-cwd')
 fs.mkdirSync(profile);fs.mkdirSync(foreign)
 fs.writeFileSync(path.join(profile,'capture-draft.md'),'Packaged pending capture survives startup.','utf8')
-const executablePath=process.argv[2]||path.join(root,'dist/installers/win-unpacked/NickNotes.exe')
+const packagedExecutable=process.argv[2]||path.join(root,'dist/installers/win-unpacked/NickNotes.exe')
+// Playwright attaches through the Node inspector, which the shipped fuses switch off. A copy next to the original
+// (same resources) gets the inspector back for this test only and is removed afterwards.
+const executablePath=packagedExecutable.replace(/\.exe$/i,'-smoke.exe')
+fs.copyFileSync(packagedExecutable,executablePath)
+writeFuse(executablePath,'enableNodeCliInspectArguments',true)
 const releaseConfig=JSON.parse(extractFile(path.join(path.dirname(executablePath),'resources/app.asar'),path.join('desktop','release-config.json')).toString())
 const python=path.join(root,'.venv',process.platform==='win32'?'Scripts/python.exe':'bin/python')
 let app,page
@@ -154,7 +160,7 @@ try {
  const revoked=await page.evaluate(async token=>{const base=await window.nicknotes.getBackendUrl();return(await fetch(base+'/mcp/',{method:'POST',headers:{Authorization:`Bearer ${token}`,'Content-Type':'application/json'},body:'{}'})).status},grant.token)
  assert.equal(revoked,401)
  assert.deepEqual(errors,[])
- const report={platform:process.platform,arch:process.arch,version:JSON.parse(fs.readFileSync(path.join(root,'package.json'),'utf8')).version,executablePath,coldReadyMs,warmReadyMs,startupRuns,pendingCaptureRestored:true,pendingCaptureCommitted:true,pendingCaptureAcrossProcessRestart:true,vault:vault.noteBasePath,profile,foreignWorkingDirectory:foreign,developerToolsInRuntimePath:false,delayedNoteLoad:true,noteEditorScoped:true,uiSaveStatus:200,conflictSaveStatus:409,uiEditSaved:true,dirtyDraftPreserved:true,externalRevisionConflict:true,dashboardsOpened:dashboards.map(([name])=>name),splitLayout:true,themeSwitch:true,unauthorized,revoked,mcp:client,mcpAfterRestart:restartedClient,pageErrors:errors}
+ const report={platform:process.platform,arch:process.arch,version:JSON.parse(fs.readFileSync(path.join(root,'package.json'),'utf8')).version,executablePath:packagedExecutable,coldReadyMs,warmReadyMs,startupRuns,pendingCaptureRestored:true,pendingCaptureCommitted:true,pendingCaptureAcrossProcessRestart:true,vault:vault.noteBasePath,profile,foreignWorkingDirectory:foreign,developerToolsInRuntimePath:false,delayedNoteLoad:true,noteEditorScoped:true,uiSaveStatus:200,conflictSaveStatus:409,uiEditSaved:true,dirtyDraftPreserved:true,externalRevisionConflict:true,dashboardsOpened:dashboards.map(([name])=>name),splitLayout:true,themeSwitch:true,unauthorized,revoked,mcp:client,mcpAfterRestart:restartedClient,pageErrors:errors}
  fs.writeFileSync(path.join(root,'.tmp/desktop-smoke-result.json'),JSON.stringify(report,null,2))
  console.log(JSON.stringify(report,null,2))
 }catch(error){
@@ -163,4 +169,5 @@ try {
 }finally{
  releaseNoteRead()
  if(app){await app.evaluate(({dialog})=>{dialog.showMessageBoxSync=()=>1}).catch(()=>{});await app.close()}
+ fs.rmSync(executablePath,{force:true,maxRetries:10,retryDelay:300})
 }

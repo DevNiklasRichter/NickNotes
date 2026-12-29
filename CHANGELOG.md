@@ -19,6 +19,12 @@ Abschnitt der nächsten Version.
   unter Einstellungen → Apps → Autostart abgeschaltet, sagt dir NickNotes das und
   zeigt, wo du ihn wieder einschaltest.
 
+### Verbessert
+
+- Die installierte App lässt sich nicht mehr mit Debug-Schaltern wie
+  `--inspect` von außen steuern und lädt nur noch ihren eigenen, unveränderten
+  Programmcode.
+
 ## [2.1.0-rc.8] - 2026-11-27
 
 ### Neu
