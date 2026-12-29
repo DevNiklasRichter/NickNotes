@@ -55,9 +55,12 @@ def escape_block_start(text: str) -> str:
 
 
 def join_blocks(blocks: list[Block]) -> str:
+    """Blank lines between blocks, except within a list, a quote or a run of "line" blocks ("break" ends such a run)."""
     lines: list[str] = []
     previous = ""
     for block in blocks:
+        if block.kind == "break" and previous == "line":
+            previous = "break"
         if not block.text.strip():
             continue
         if block.kind == "code":
@@ -70,7 +73,7 @@ def join_blocks(blocks: list[Block]) -> str:
             continue
         if previous == "code":
             lines.append("```")
-        if lines and not (previous == block.kind and block.kind in {"list", "quote"}):
+        if lines and not (previous == block.kind and block.kind in {"line", "list", "quote"}):
             lines.append("")
         lines.extend(block.text.split("\n"))
         previous = block.kind
@@ -426,7 +429,7 @@ class HtmlConverter:
         checked = self.hooks.checkbox(item)
         head = marker if checked is None else f"- [{'x' if checked else ' '}]"
         blocks = self.blocks(item.children)
-        first = blocks.pop(0).text if blocks and blocks[0].kind == "text" else ""
+        first = blocks.pop(0).text if blocks and blocks[0].kind in {"text", "line"} else ""
         indent = " " * (len(marker) + 1 if checked is None else 2)
         first_lines = first.split("\n")
         lines = [f"{head} {first_lines[0]}".rstrip(), *(indent + line for line in first_lines[1:])]

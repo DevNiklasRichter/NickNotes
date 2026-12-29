@@ -34,13 +34,15 @@ def resolve_source_paths(
     extensions: set[str],
     file_hint: str,
     allow_directories: bool = False,
+    max_sources: int = IMPORT_MAX_SOURCE_FILES,
+    max_bytes: int = IMPORT_MAX_SOURCE_FILE_BYTES,
 ) -> list[Path]:
     """Prueft die ausgewaehlten Quellen und gibt sie aufgeloest und ohne Doppelte zurueck."""
-    if len(source_paths) > IMPORT_MAX_SOURCE_FILES:
+    if len(source_paths) > max_sources:
         raise ImportValidationError(
             "import.too_many_sources",
-            f"Zu viele Quellen ausgewählt: max. {IMPORT_MAX_SOURCE_FILES} erlaubt.",
-            details={"maxSources": IMPORT_MAX_SOURCE_FILES, "provided": len(source_paths)},
+            f"Zu viele Quellen ausgewählt: max. {max_sources} erlaubt.",
+            details={"maxSources": max_sources, "provided": len(source_paths)},
         )
 
     vault_root = vault_path.resolve()
@@ -98,11 +100,11 @@ def resolve_source_paths(
             ) from exc
         if size <= 0:
             raise ImportValidationError("import.source_empty_file", f"Quelldatei ist leer: {path}", details={"path": str(path)})
-        if size > IMPORT_MAX_SOURCE_FILE_BYTES:
+        if size > max_bytes:
             raise ImportValidationError(
                 "import.source_too_large",
                 f"Quelldatei ist zu groß: {path}",
-                details={"path": str(path), "sizeBytes": size, "maxBytes": IMPORT_MAX_SOURCE_FILE_BYTES},
+                details={"path": str(path), "sizeBytes": size, "maxBytes": max_bytes},
             )
         paths.append(path)
 

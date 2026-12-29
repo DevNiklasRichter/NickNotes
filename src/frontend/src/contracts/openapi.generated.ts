@@ -1796,7 +1796,7 @@ export interface components {
              * Kind
              * @enum {string}
              */
-            kind: "markdown" | "notion" | "onenote";
+            kind: "evernote" | "markdown" | "notion" | "onenote";
             /** Sourcepaths */
             sourcePaths?: string[];
             /**
