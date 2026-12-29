@@ -11,6 +11,13 @@ Abschnitt der nächsten Version.
 
 ## [Unreleased]
 
+### Wichtig beim Umstieg
+
+- Der OneNote-Import arbeitet nicht mehr über OneNote Desktop. Früher
+  importierte Seiten werden weiter erkannt und nicht doppelt angelegt. Neu
+  importierte To-dos bekommen als Erstelldatum das der Seite, und mehrere
+  Autoren einer Seite werden nicht mehr festgehalten.
+
 ### Neu
 
 - **Als PDF exportieren**: „Datei → Als PDF exportieren …“ speichert die
@@ -42,6 +49,10 @@ Abschnitt der nächsten Version.
   Takeout unter Einstellungen → Import. Notizen, Listen, Labels, Bilder und
   Anhänge werden übernommen, archivierte Notizen landen im Ordner „Archiv“.
   Der Papierkorb und die E-Mail-Adressen aus Freigaben bleiben außen vor.
+- Für den **OneNote-Import** muss OneNote nicht mehr installiert sein. Lade den
+  Ordner deines Notizbuchs auf onedrive.com herunter und wähle die ZIP-Datei,
+  oder nimm eine .onepkg- oder einzelne .one-Datei. Die Vorschau zeigt jetzt,
+  wie viele Seiten kommen.
 - Ein Klick auf einen Anhang (z. B. eine PDF) in einer Notiz zeigt die Datei im
   Windows-Explorer.
 

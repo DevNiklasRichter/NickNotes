@@ -1,27 +1,24 @@
-"""Leser fuer OneNote-Paketdateien (.onepkg): Export ueber OneNote Desktop, Umwandlung in neutrale Datensaetze."""
+"""Leser fuer OneNote-Dateien (.one, .onepkg, .zip) ohne installiertes OneNote.
+
+Ein eigener kleiner Prozess (`src/onenote-reader`, Rust) liest jeden Abschnitt fuer sich und schreibt
+JSON und Mediendateien in einen Temp-Ordner; hier entsteht daraus Markdown.
+"""
 from __future__ import annotations
 
-import base64
-import binascii
-import io
 import json
-import os
 import re
 import subprocess
 import tempfile
 import uuid
 from collections.abc import Iterator
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from datetime import datetime, timezone
-from html import unescape
-from html.parser import HTMLParser
 from itertools import groupby
 from pathlib import Path
 from typing import Any
 from urllib.parse import unquote, urlparse
-from xml.etree import ElementTree as ET
 
-from .archive import resolve_source_paths
+from .archive import SourceReader, resolve_source_paths
 from .html_markdown import (
     BLOCKED_LINK_SCHEMES,
     Block,
@@ -36,9 +33,7 @@ from .html_markdown import (
 from .model import (
     ImportedAsset,
     ImportedNote,
-    ImportExecutionError,
     ImportPreview,
-    ImportSourceError,
     ImportValidationError,
     LinkPlaceholders,
     NoteHead,
@@ -53,283 +48,55 @@ from ..markdown_syntax import transform_prose
 from ..process_limits import bounded_export
 from ..todos import format_todo_tail
 from ..vault import VaultManager
-from ...config import (
-    ONENOTE_IMPORT_EXPORT_TIMEOUT_SECONDS,
-    ONENOTE_IMPORT_MAX_RESULT_BYTES,
-)
+from ... import config
 
-ONEPKG_EXTENSIONS = {".onepkg"}
+SOURCE_EXTENSIONS = {".one", ".onepkg", ".zip"}
 ONENOTE_TAG_GROUP_ID = "onenote"
 ONENOTE_TAG_GROUP_NAME = "OneNote"
-MAX_PAGES_PER_PACKAGE = 2000
-MAX_PAGE_XML_BYTES = 16 * 1024 * 1024
-MAX_IMAGE_BASE64_BYTES = 28 * 1024 * 1024
-MAX_IMAGE_BYTES = 20 * 1024 * 1024
-MAX_ATTACHMENT_BYTES = 50 * 1024 * 1024
 EMPTY_PAGE_BODY = "_Leere OneNote-Seite importiert._"
 UNTITLED_PAGE = "Unbenannte Seite"
+_RECYCLE_BIN = "onenote_recyclebin"
+_MAX_ZIP_FILE_BYTES = 1024 * 1024 * 1024
+_MAX_TOTAL_BYTES = 4 * 1024 * 1024 * 1024
+_MAX_RESULT_BYTES = 128 * 1024 * 1024
+_MAX_ALL_RESULTS_BYTES = 512 * 1024 * 1024
 
 _TODO_TAG_NAME_PATTERN = re.compile(r"to ?do|aufgabe|erledigen", re.IGNORECASE)
-_TODO_TAG_SYMBOLS = {"3"}
 _PAGE_ID_PATTERN = re.compile(r"page-id=(\{[0-9a-f-]+\})", re.IGNORECASE)
+_GUID_PATTERN = re.compile(r"\{[0-9A-F-]+\}")
 _GENERATED_ALT_TEXT_PATTERN = re.compile(r"^(computergenerierter alternativtext|machine generated alternative text)", re.IGNORECASE)
+# OneNote keeps formulas as plain text with these three marks around and between the parts.
+_FORMULA_MARKS = str.maketrans({"\ufdd0": "(", "\ufdee": "; ", "\ufdef": ")"})
+# Characters OneNote leaves out of the page title in a link.
+_NOT_IN_LINK_TITLES = re.compile(r'[\\/:*?"<>|#%&]')
 _HEADING_LEVELS = {f"h{level}": level for level in range(1, 7)}
 _QUOTE_STYLES = {"blockquote", "cite"}
-_INK_ELEMENTS = {"InkDrawing", "InkParagraph", "InkWord"}
-_FILE_ELEMENTS = {"InsertedFile", "MediaFile"}
-_PAGE_OBJECT_ELEMENTS = {"Outline", "Image", "InkDrawing", *_FILE_ELEMENTS}
-
-
-# Written with a BOM so Windows PowerShell 5.1 reads the umlauts in its messages correctly.
-_ONEPKG_EXPORT_POWERSHELL = r"""
-param(
-  [Parameter(Mandatory=$true)][string]$PackagePath,
-  [Parameter(Mandatory=$true)][string]$OutDir,
-  [Parameter(Mandatory=$true)][string]$ResultPath
+_MISSING_READER_MESSAGE = (
+    "Der OneNote-Leser fehlt. In der installierten App ist er enthalten; aus dem Quellcode "
+    "muss er einmal mit „npm run build:onenote-reader“ gebaut werden."
 )
-
-$ErrorActionPreference = 'Stop'
-$MaxAttachmentBytes = 50MB
-
-function ConvertTo-SafeFileName([string]$Value) {
-  $name = if ([string]::IsNullOrWhiteSpace($Value)) { 'Page' } else { $Value.Trim() }
-  foreach ($char in [System.IO.Path]::GetInvalidFileNameChars()) {
-    $name = $name.Replace($char, '_')
-  }
-  $name = ($name -replace '\s+', '_').Trim('_')
-  if ([string]::IsNullOrWhiteSpace($name)) { $name = 'Page' }
-  if ($name.Length -gt 60) { $name = $name.Substring(0, 60) }
-  return $name
-}
-
-function ConvertTo-SafeExtension([string]$Value) {
-  if ($Value -match '^\.[A-Za-z0-9]{1,10}$') { return $Value.ToLowerInvariant() }
-  return '.bin'
-}
-
-function Test-RecycleBinPath([string]$RelativePath) {
-  return @($RelativePath -split '[\\/]' | Where-Object { $_ -ieq 'OneNote_RecycleBin' }).Count -gt 0
-}
-
-if (-not (Test-Path -LiteralPath $PackagePath)) {
-  throw "Paketdatei nicht gefunden: $PackagePath"
-}
-
-New-Item -ItemType Directory -Force -Path $OutDir | Out-Null
-$extractDir = Join-Path $OutDir 'extracted'
-New-Item -ItemType Directory -Force -Path $extractDir | Out-Null
-
-$expandOutput = & expand.exe -F:* $PackagePath $extractDir 2>&1
-if ($LASTEXITCODE -ne 0) {
-  throw "OneNote-Paket konnte nicht entpackt werden: $expandOutput"
-}
-
-$extractRoot = (Get-Item -LiteralPath $extractDir).FullName.TrimEnd('\')
-$sectionFiles = @(Get-ChildItem -LiteralPath $extractRoot -Recurse -File |
-  Where-Object { $_.Extension -ieq '.one' -and -not (Test-RecycleBinPath $_.FullName.Substring($extractRoot.Length)) } |
-  Sort-Object FullName)
-if ($sectionFiles.Count -eq 0) {
-  throw "Im OneNote-Paket wurden keine Abschnitte (.one-Dateien) gefunden."
-}
-
-$oneNote = $null
-try {
-  $oneNote = New-Object -ComObject OneNote.Application
-} catch {
-  throw "OneNote Desktop ist nicht als COM-Anwendung verfügbar. Bitte OneNote Desktop installieren und einmal starten."
-}
-
-$resultPages = @()
-$warnings = @()
-$index = 0
-$notebookName = [System.IO.Path]::GetFileNameWithoutExtension($PackagePath)
-$notebookId = ''
-
-try {
-  try {
-    $oneNote.OpenHierarchy($extractRoot, '', [ref]$notebookId, 0)
-    Start-Sleep -Seconds 8
-  } catch {
-    $notebookId = ''
-    $warnings += "Der entpackte Notizbuch-Ordner konnte nicht vorab geöffnet werden: $($_.Exception.Message)"
-  }
-
-  foreach ($sectionFile in $sectionFiles) {
-    $relativeDir = [System.IO.Path]::GetDirectoryName($sectionFile.FullName.Substring($extractRoot.Length).TrimStart('\'))
-    $groupParts = @()
-    if (-not [string]::IsNullOrWhiteSpace($relativeDir)) {
-      $groupParts = @($relativeDir -split '[\\/]' | Where-Object { -not [string]::IsNullOrWhiteSpace($_) })
-    }
-
-    $sectionId = ''
-    try {
-      $oneNote.OpenHierarchy($sectionFile.FullName, '', [ref]$sectionId, 0)
-    } catch {
-      $warnings += "Abschnitt '$($sectionFile.Name)' konnte nicht geöffnet werden: $($_.Exception.Message)"
-      continue
-    }
-    if ([string]::IsNullOrWhiteSpace($sectionId)) {
-      $warnings += "Abschnitt '$($sectionFile.Name)' lieferte keine OneNote-ID."
-      continue
-    }
-
-    $doc = $null
-    $pages = $null
-    for ($attempt = 1; $attempt -le 30; $attempt++) {
-      try {
-        $hierarchyXml = ''
-        $oneNote.GetHierarchy($sectionId, 4, [ref]$hierarchyXml)
-        [xml]$doc = $hierarchyXml
-        $ns = New-Object System.Xml.XmlNamespaceManager($doc.NameTable)
-        $ns.AddNamespace('one', $doc.DocumentElement.NamespaceURI)
-        $pages = $doc.SelectNodes('//one:Page', $ns)
-        $allPagesAvailable = $doc.DocumentElement.areAllPagesAvailable
-        if ($pages -and $pages.Count -gt 0) { break }
-        if ($allPagesAvailable -and [string]$allPagesAvailable -ne 'false') { break }
-      } catch {
-        if ($attempt -ge 30) {
-          $warnings += "Abschnitt '$($sectionFile.Name)' konnte nicht gelesen werden: $($_.Exception.Message)"
-        }
-      }
-      Start-Sleep -Seconds 2
-    }
-    if (-not $doc) { continue }
-    $sectionNode = $doc.DocumentElement
-    if ([string]$sectionNode.isInRecycleBin -eq 'true' -or [string]$sectionNode.isDeletedPages -eq 'true') { continue }
-    if (-not $pages -or $pages.Count -eq 0) {
-      $warnings += "Abschnitt '$($sectionFile.Name)' enthält keine exportierbaren Seiten oder OneNote hat sie nicht geladen."
-      continue
-    }
-    $sectionName = if ($sectionNode.name) { [string]$sectionNode.name } else { [System.IO.Path]::GetFileNameWithoutExtension($sectionFile.Name) }
-    $sectionParts = @($groupParts) + @($sectionName)
-
-    foreach ($page in $pages) {
-      if ([string]$page.isInRecycleBin -eq 'true') { continue }
-      $index += 1
-      $title = if ($page.name) { [string]$page.name } else { 'Unbenannte Seite' }
-      $safeTitle = ConvertTo-SafeFileName $title
-      $target = Join-Path $OutDir ("{0:D4}_{1}.xml" -f $index, $safeTitle)
-      $binaryDir = Join-Path $OutDir ("{0:D4}_media" -f $index)
-
-      try {
-        $pageContent = ''
-        $oneNote.GetPageContent($page.ID, [ref]$pageContent, 0)
-        $pageContent | Set-Content -LiteralPath $target -Encoding UTF8
-      } catch {
-        $warnings += "Seite '$title' konnte nicht gelesen werden: $($_.Exception.Message)"
-        continue
-      }
-
-      $pageLinkId = ''
-      try {
-        $pageLink = ''
-        $oneNote.GetHyperlinkToObject([string]$page.ID, '', [ref]$pageLink)
-        if ($pageLink -match 'page-id=(\{[0-9A-Fa-f-]+\})') { $pageLinkId = $Matches[1] }
-      } catch {}
-
-      $binaryObjects = @()
-      $attachments = @()
-      try {
-        [xml]$pageDoc = $pageContent
-        $pageNs = New-Object System.Xml.XmlNamespaceManager($pageDoc.NameTable)
-        $pageNs.AddNamespace('one', $pageDoc.DocumentElement.NamespaceURI)
-
-        $binaryIndex = 0
-        foreach ($callback in @($pageDoc.SelectNodes('//one:Image/one:CallbackID', $pageNs))) {
-          $callbackId = [string]$callback.callbackID
-          if ([string]::IsNullOrWhiteSpace($callbackId)) { continue }
-          $binaryIndex += 1
-          try {
-            $binaryB64 = ''
-            $oneNote.GetBinaryPageContent($page.ID, $callbackId, [ref]$binaryB64)
-            if ([string]::IsNullOrWhiteSpace($binaryB64)) { continue }
-            New-Item -ItemType Directory -Force -Path $binaryDir | Out-Null
-            $binaryTarget = Join-Path $binaryDir ("image_{0:D3}.b64" -f $binaryIndex)
-            $binaryB64 | Set-Content -LiteralPath $binaryTarget -Encoding ASCII
-            $binaryObjects += [pscustomobject]@{ callbackId = $callbackId; path = $binaryTarget }
-          } catch {
-            $warnings += "Bild $binaryIndex auf Seite '$title' konnte nicht gelesen werden: $($_.Exception.Message)"
-          }
-        }
-
-        $fileIndex = 0
-        foreach ($fileNode in @($pageDoc.SelectNodes('//one:InsertedFile | //one:MediaFile', $pageNs))) {
-          $fileIndex += 1
-          $fileName = [string]$fileNode.preferredName
-          if ([string]::IsNullOrWhiteSpace($fileName) -and $fileNode.pathSource) { $fileName = [System.IO.Path]::GetFileName([string]$fileNode.pathSource) }
-          if ([string]::IsNullOrWhiteSpace($fileName)) { $fileName = "Anhang $fileIndex" }
-          $cachePath = [string]$fileNode.pathCache
-          if ([string]::IsNullOrWhiteSpace($cachePath) -or -not (Test-Path -LiteralPath $cachePath -PathType Leaf)) {
-            $warnings += "Anhang '$fileName' auf Seite '$title' liegt nicht im OneNote-Cache und wurde nicht übernommen."
-            continue
-          }
-          try {
-            $cacheItem = Get-Item -LiteralPath $cachePath
-            if ($cacheItem.Length -gt $MaxAttachmentBytes) {
-              $warnings += "Anhang '$fileName' auf Seite '$title' ist größer als 50 MB und wurde nicht übernommen."
-              continue
-            }
-            New-Item -ItemType Directory -Force -Path $binaryDir | Out-Null
-            $extension = [System.IO.Path]::GetExtension($fileName)
-            if ([string]::IsNullOrWhiteSpace($extension)) { $extension = $cacheItem.Extension }
-            $fileTarget = Join-Path $binaryDir ("file_{0:D3}{1}" -f $fileIndex, (ConvertTo-SafeExtension $extension))
-            Copy-Item -LiteralPath $cachePath -Destination $fileTarget -Force
-            $attachments += [pscustomobject]@{ ordinal = $fileIndex; name = $fileName; path = $fileTarget }
-          } catch {
-            $warnings += "Anhang '$fileName' auf Seite '$title' konnte nicht gelesen werden: $($_.Exception.Message)"
-          }
-        }
-      } catch {
-        $warnings += "Bilder und Anhänge auf Seite '$title' konnten nicht gelesen werden: $($_.Exception.Message)"
-      }
-
-      $resultPages += [pscustomobject]@{
-        path = $target
-        title = $title
-        notebook = $notebookName
-        sections = $sectionParts
-        pageLinkId = $pageLinkId
-        binaryObjects = $binaryObjects
-        attachments = $attachments
-      }
-    }
-  }
-} finally {
-  if (-not [string]::IsNullOrWhiteSpace($notebookId)) {
-    try {
-      $oneNote.CloseNotebook($notebookId)
-    } catch {
-      $warnings += "Das temporäre Notizbuch konnte in OneNote nicht geschlossen werden und kann dort manuell geschlossen werden."
-    }
-  }
-}
-
-[pscustomobject]@{
-  pages = $resultPages
-  warnings = $warnings
-} | ConvertTo-Json -Depth 8 -Compress | Set-Content -LiteralPath $ResultPath -Encoding UTF8
-"""
 
 
 @dataclass
-class ExportedFile:
+class _Section:
     path: Path
+    notebook: str
+    groups: list[str]
     name: str
+    origin: str  # file name the user selected, for messages
 
 
 @dataclass
 class ImportPage:
-    source_path: Path
+    data: dict[str, Any]
+    media: Path
     notebook: str
     section_parts: list[str]
     title: str
-    binary_objects: dict[str, Path] = field(default_factory=dict)
-    attachments: dict[int, ExportedFile] = field(default_factory=dict)
-    page_link_id: str = ""
 
     @property
     def location(self) -> str:
-        return " / ".join([self.notebook, *self.section_parts, self.title])
+        return " / ".join(part for part in [self.notebook, *self.section_parts, self.title] if part)
 
 
 class OneNoteReader:
@@ -357,62 +124,52 @@ class OneNoteReader:
 
     def _sources(self) -> list[Path]:
         return resolve_source_paths(
-            self.source_paths, vault_path=self.vault.vault_path, extensions=ONEPKG_EXTENSIONS, file_hint=".onepkg-Dateien"
+            self.source_paths,
+            vault_path=self.vault.vault_path,
+            extensions=SOURCE_EXTENSIONS,
+            file_hint=".one-, .onepkg- oder ZIP-Dateien",
+            max_bytes=_MAX_TOTAL_BYTES,
         )
 
     def check_ready(self) -> None:
         self._sources()
-        if not _onenote_desktop_available():
-            raise ImportValidationError("import.onenote_missing", _ONENOTE_MISSING_MESSAGE)
+        if not config.ONENOTE_READER.is_file():
+            raise ImportValidationError("import.onenote_reader_missing", _MISSING_READER_MESSAGE)
 
     def preview(self) -> ImportPreview:
+        self.check_ready()
         sources = self._sources()
-        warnings = [
-            "Die Seitenzahl von .onepkg-Dateien wird erst beim Import ermittelt. Beim Import muss OneNote Desktop installiert sein und darf kurz gestartet werden."
-        ]
-        if not _onenote_desktop_available():
-            warnings.insert(0, _ONENOTE_MISSING_MESSAGE)
-        return ImportPreview(sources=[str(path) for path in sources], warnings=warnings)
+        pages = self._scan()
+        attachments = tags = 0
+        names: set[str] = set()
+        for page in pages:
+            for content in _contents(page.data):
+                attachments += content.get("type") in {"image", "file"} and bool(content.get("file"))
+            names.update(tag_token(label) for label in _tag_labels(page.data))
+        tags = len(names - {""})
+        return ImportPreview(
+            sources=[str(path) for path in sources],
+            notes=len(pages),
+            attachments=attachments,
+            tags=tags,
+            warnings=self.warnings[:200],
+            source_name=self.label,
+        )
 
     def notes(self) -> Iterator[NoteHead]:
-        sources = self._sources()
-        # OneNote may still hold the extracted section files for a moment; a leftover temp folder must not fail the import.
-        self._temp = tempfile.TemporaryDirectory(prefix="nicknotes_onepkg_", ignore_cleanup_errors=True)
-        pages: list[ImportPage] = []
-        failed_packages: list[str] = []
-        self._progress(f"{len(sources)} OneNote-Paketdatei(en) werden gelesen ...", 0, len(sources), None)
-        for source_index, package_source in enumerate(sources, start=1):
-            self._progress(
-                f"{package_source.name} wird über OneNote Desktop vorbereitet ({source_index}/{len(sources)}) ...",
-                source_index - 1,
-                len(sources),
-                str(package_source),
-            )
-            try:
-                exported_pages, export_warnings = self._export_onepkg_with_onenote(package_source, Path(self._temp.name), source_index)
-            except ImportSourceError as exc:
-                failed_packages.append(f"{package_source.name}: {exc.message}")
-                self.warnings.append(f"{package_source.name}: {exc.message}")
-                continue
-            pages.extend(exported_pages)
-            self.warnings.extend(export_warnings)
-
-        if not pages:
-            reason = f" {failed_packages[0]}" if failed_packages else ""
-            raise ImportValidationError(
-                "import.no_pages",
-                f"Es wurden keine importierbaren OneNote-Seiten gefunden.{reason}",
-                details={"failedPackages": failed_packages},
-            )
-
+        pages = self._scan()
         heads: list[NoteHead] = []
         ambiguous: set[str] = set()
         for page in pages:
+            page_id = str(page.data.get("id") or "").upper()
+            persistent = bool(_GUID_PATTERN.fullmatch(page_id))
             # Pages without a OneNote page id get a one-off id and are never treated as duplicates.
-            source_id = page.page_link_id or f"run:{uuid.uuid4().hex}"
+            source_id = page_id if persistent else f"run:{uuid.uuid4().hex}"
             self._pages.setdefault(source_id, page)
-            heads.append(NoteHead(source_id, page.title, (page.notebook, *page.section_parts), persistent=bool(page.page_link_id)))
-            for key in (page.title, safe_path_token(self.vault, page.title, "OneNote")):
+            folder = tuple(part for part in (page.notebook, *page.section_parts) if part)
+            heads.append(NoteHead(source_id, page.title, folder, persistent=persistent))
+            link_title = " ".join(_NOT_IN_LINK_TITLES.sub("", page.title).split())
+            for key in (page.title, safe_path_token(self.vault, page.title, "OneNote"), link_title):
                 clean = normalize_wiki_compare(key)
                 if not clean or clean in ambiguous:
                     continue
@@ -421,42 +178,124 @@ class OneNoteReader:
                     ambiguous.add(clean)
         yield from heads
 
+    # -- reading ---------------------------------------------------------------
+
+    def _scan(self) -> list[ImportPage]:
+        sources = self._sources()
+        self.close()
+        self._temp = tempfile.TemporaryDirectory(prefix="nicknotes_onenote_", ignore_cleanup_errors=True)
+        root = Path(self._temp.name).resolve()
+        self.warnings = []
+        sections: list[_Section] = []
+        for index, source in enumerate(sources, start=1):
+            self._progress(f"{source.name} wird geöffnet ...", index - 1, len(sources), str(source))
+            try:
+                sections.extend(self._sections(source, root / f"source{index}"))
+            except (ImportValidationError, OSError) as exc:
+                reason = exc.message if isinstance(exc, ImportValidationError) else "Die Datei kann nicht gelesen werden."
+                self.warnings.append(f"{source.name}: {reason}")
+
+        pages: list[ImportPage] = []
+        total = 0
+        for index, section in enumerate(sections, start=1):
+            self._progress(f"Abschnitt {index} von {len(sections)} wird gelesen ...", index - 1, len(sections), None)
+            where = f"{section.origin}: Abschnitt „{section.name}“"
+            output = root / f"section{index}"
+            output.mkdir()
+            completed = self._run("read", section.path, output)
+            result = output / "section.json"
+            if completed is None or completed.returncode != 0 or not result.is_file():
+                locked = completed is not None and b"encrypt" in completed.stderr.lower()
+                reason = "ist kennwortgeschützt" if locked else "konnte nicht gelesen werden (beschädigt, kennwortgeschützt oder zu groß)"
+                self.warnings.append(f"{where} {reason} und wird übersprungen.")
+                continue
+            size = result.stat().st_size
+            total += size
+            if size > _MAX_RESULT_BYTES or total > _MAX_ALL_RESULTS_BYTES:
+                self.warnings.append(f"{where} ist zu groß und wird übersprungen.")
+                continue
+            try:
+                data = json.loads(result.read_text(encoding="utf-8"))
+                found = list(data["pages"])
+                unreadable = int(data.get("unreadable") or 0)
+            except (ValueError, KeyError, TypeError, RecursionError):
+                self.warnings.append(f"{where} konnte nicht gelesen werden und wird übersprungen.")
+                continue
+            if unreadable:
+                self.warnings.append(f"{where}: {unreadable} Element(e) konnten nicht gelesen werden.")
+            if not found:
+                self.warnings.append(f"{where} enthält keine lesbaren Seiten (leer oder kennwortgeschützt).")
+            for page in found:
+                title = " ".join(str(page.get("title") or "").split()) or UNTITLED_PAGE
+                pages.append(ImportPage(page, output, section.notebook, [*section.groups, section.name], title))
+
+        if not pages:
+            reason = f" {self.warnings[0]}" if self.warnings else ""
+            raise ImportValidationError("import.no_pages", f"Es wurden keine importierbaren OneNote-Seiten gefunden.{reason}")
+        return pages
+
+    def _sections(self, source: Path, work: Path) -> list[_Section]:
+        suffix = source.suffix.lower()
+        if suffix == ".one":
+            return [_Section(source, "", [], source.stem, source.name)]
+        work.mkdir()
+        if suffix == ".onepkg":
+            completed = self._run("unpack", source, work)
+            if completed is None or completed.returncode != 0:
+                raise ImportValidationError(
+                    "import.invalid_archive",
+                    "Das OneNote-Paket ist beschädigt oder zu groß. Alternativ das Notizbuch als ZIP von OneDrive laden.",
+                )
+        else:
+            _extract_zip(source, work)
+
+        files = sorted(
+            (path.relative_to(work) for path in work.rglob("*") if path.is_file() and path.suffix.lower() == ".one"),
+            key=lambda path: path.as_posix().casefold(),
+        )
+        files = [path for path in files if not any(part.casefold() == _RECYCLE_BIN for part in path.parts)]
+        if not files:
+            raise ImportValidationError("import.no_sections", "Keine OneNote-Abschnitte (.one-Dateien) gefunden.")
+        notebook = source.stem
+        # A download from OneDrive usually holds one folder named like the notebook. A table of
+        # contents at the top means the top level already is the notebook.
+        top = {path.parts[0] for path in files}
+        if suffix == ".zip" and len(top) == 1 and all(len(path.parts) > 1 for path in files):
+            if not any(path.is_file() and path.suffix.lower() == ".onetoc2" for path in work.iterdir()):
+                notebook = next(iter(top))
+                files = [path.relative_to(notebook) for path in files]
+                work = work / notebook
+        return [_Section(work / path, _name(notebook), [_name(p) for p in path.parts[:-1]], _name(path.stem), source.name) for path in files]
+
+    def _run(self, command: str, source: Path, output: Path) -> subprocess.CompletedProcess | None:
+        """None if a limit stopped the reader."""
+        try:
+            return bounded_export(
+                [str(config.ONENOTE_READER), command, str(source), str(output)],
+                output,
+                self.vault.vault_path,
+                config.ONENOTE_IMPORT_UNPACK_TIMEOUT_SECONDS if command == "unpack" else config.ONENOTE_IMPORT_TIMEOUT_SECONDS,
+                config.ONENOTE_IMPORT_MAX_OUTPUT_BYTES,
+                max_disk=_MAX_TOTAL_BYTES,
+            )
+        except (ValueError, subprocess.TimeoutExpired):
+            return None
+
     def load(self, head: NoteHead) -> ImportedNote:
         page = self._pages[head.source_id]
-        root = _parse_page_xml(page.source_path)
-        assets: list[ImportedAsset] = []
-        media_refs: dict[str, str] = {}
-        for index, (callback_id, b64_path) in enumerate(page.binary_objects.items(), start=1):
-            try:
-                payload = _read_base64_file(b64_path)
-            except (OSError, ValueError):
-                continue
-            key = f"image-{index}"
-            name = f"image_{index:03d}{_image_suffix_from_bytes(payload)}"
-            assets.append(ImportedAsset(key, name, lambda payload=payload: io.BytesIO(payload)))
-            media_refs[callback_id] = key
-        attachment_refs: dict[int, tuple[str, str]] = {}
-        for ordinal, exported in sorted(page.attachments.items()):
-            key = f"file-{ordinal}"
-            stem = Path(exported.name).stem or f"Anhang_{ordinal}"
-            suffix = exported.path.suffix if re.fullmatch(r"\.[a-z0-9]{1,10}", exported.path.suffix.lower()) else ".bin"
-            assets.append(ImportedAsset(key, f"{stem}{suffix}", lambda path=exported.path: path.open("rb")))
-            attachment_refs[ordinal] = (exported.name, key)
-
-        converter = _PageConverter(root, media_refs, attachment_refs, _LinkResolver(self.links, self._title_ids))
+        converter = _PageConverter(page.data, page.media, _LinkResolver(self.links, self._title_ids))
         converted = converter.convert()
         body = _link_typed_wikilinks(converted.body, self.links, self._title_ids) or EMPTY_PAGE_BODY
 
-        extra: dict[str, Any] = {"onenote_notebook": page.notebook, "onenote_section": "/".join(page.section_parts)}
-        if page.page_link_id:
-            extra["onenote_page_id"] = page.page_link_id
+        extra: dict[str, Any] = {}
+        if page.notebook:
+            extra["onenote_notebook"] = page.notebook
+        extra["onenote_section"] = "/".join(page.section_parts)
+        if head.persistent:
+            extra["onenote_page_id"] = head.source_id
         if converted.page_level > 1:
             extra["onenote_page_level"] = converted.page_level
-        if len(converted.authors) > 1:
-            extra["onenote_authors"] = converted.authors
-        warnings = []
-        if converted.ink_count:
-            warnings.append(f"Seite „{page.location}“: {converted.ink_count} Freihandelement(e) (Zeichnungen, Handschrift) wurden nicht übernommen.")
+        warnings = [f"Seite „{page.location}“: {message}" for message in converted.messages]
         return ImportedNote(
             source_id=head.source_id,
             title=page.title,
@@ -466,7 +305,7 @@ class OneNoteReader:
             updated=converted.updated,
             body_tags=[(ONENOTE_TAG_GROUP_NAME, key, name) for key, name in converted.tags.items()],
             extra=extra,
-            assets=assets,
+            assets=converted.assets,
             warnings=warnings,
             missing_media=converted.missing_media,
         )
@@ -476,201 +315,60 @@ class OneNoteReader:
             self._temp.cleanup()
             self._temp = None
 
-    def _export_onepkg_with_onenote(self, package_path: Path, temp_root: Path, package_index: int = 1) -> tuple[list[ImportPage], list[str]]:
-        # The index keeps two packages with the same file name apart.
-        package_output_dir = temp_root / f"{package_index:02d}_{safe_path_token(self.vault, package_path.stem, "OneNote")}"
-        package_output_dir.mkdir(parents=True, exist_ok=True)
-        script_path = package_output_dir / "export_onepkg.ps1"
-        result_path = package_output_dir / "export_result.json"
-        script_path.write_text(_ONEPKG_EXPORT_POWERSHELL, encoding="utf-8-sig")
-
-        try:
-            completed = bounded_export(
-                self._build_export_command(script_path=script_path, package_path=package_path, output_dir=package_output_dir, result_path=result_path),
-                package_output_dir,
-                self.vault.vault_path,
-                ONENOTE_IMPORT_EXPORT_TIMEOUT_SECONDS,
-                ONENOTE_IMPORT_MAX_RESULT_BYTES,
-            )
-        except (ValueError, subprocess.TimeoutExpired) as exc:
-            raise ImportExecutionError(
-                "import.resource_limit",
-                f"OneNote-Export hat eine Zeit-, Ausgabe- oder Entpackgrenze erreicht ({exc}).",
-            ) from exc
-        if completed.returncode != 0:
-            detail = _powershell_error_detail(_decode_process_output(completed.stderr or completed.stdout))
-            raise ImportExecutionError(
-                "import.powershell_failed",
-                f"Export über OneNote Desktop fehlgeschlagen. {detail or 'OneNote Desktop konnte die Paketdatei nicht öffnen.'}",
-                details={"returnCode": completed.returncode, "detail": detail, "packagePath": str(package_path)},
-            )
-
-        raw_output = ""
-        if result_path.exists():
-            if result_path.stat().st_size > ONENOTE_IMPORT_MAX_RESULT_BYTES:
-                raise ImportExecutionError("import.result_too_large", "Das Ergebnis des OneNote-Exports ist zu groß.")
-            try:
-                raw_output = _clean_optional_text(result_path.read_text(encoding="utf-8-sig"))
-            except (OSError, UnicodeError):
-                raw_output = ""
-        if not raw_output:
-            raw_output = _decode_process_output(completed.stdout)
-        if not raw_output:
-            raise ImportExecutionError(
-                "import.empty_result",
-                "Der OneNote-Export lieferte keine Ausgabe.",
-                details={"packagePath": str(package_path), "detail": _decode_process_output(completed.stderr) or None},
-            )
-        try:
-            payload = json.loads(raw_output)
-        except json.JSONDecodeError as exc:
-            raise ImportExecutionError(
-                "import.invalid_result_json",
-                "Der OneNote-Export lieferte keine lesbare Antwort.",
-                details={"jsonError": str(exc)},
-            ) from exc
-
-        raw_pages = _as_list(payload.get("pages")) if isinstance(payload, dict) else []
-        raw_warnings = [str(warning).strip() for warning in _as_list(payload.get("warnings") if isinstance(payload, dict) else None) if str(warning).strip()]
-        if not raw_pages:
-            detail = f" Details: {' | '.join(raw_warnings[:5])}" if raw_warnings else ""
-            raise ImportValidationError(
-                "import.no_pages_exported",
-                f"OneNote Desktop hat keine Seiten aus dem Paket exportiert.{detail}",
-                details={"packagePath": str(package_path)},
-            )
-        if len(raw_pages) > MAX_PAGES_PER_PACKAGE:
-            raise ImportExecutionError(
-                "import.too_many_pages",
-                f"Ein Paket darf höchstens {MAX_PAGES_PER_PACKAGE} Seiten enthalten.",
-                details={"pages": len(raw_pages)},
-            )
-
-        pages: list[ImportPage] = []
-        package_notebook = self._safe_display_name(package_path.stem)
-        package_output_root = package_output_dir.resolve()
-        for raw_page in raw_pages:
-            if not isinstance(raw_page, dict):
-                continue
-            exported_path = self._exported_path(raw_page.get("path"), package_output_root)
-            if exported_path is None or not exported_path.is_file() or exported_path.suffix.lower() != ".xml":
-                continue
-            title = self._safe_display_name(str(raw_page.get("title", "")) or UNTITLED_PAGE)
-            if exported_path.stat().st_size > MAX_PAGE_XML_BYTES:
-                raw_warnings.append(f"Seite „{title}“ ist größer als 16 MB und wurde nicht übernommen.")
-                continue
-            notebook = self._safe_display_name(str(raw_page.get("notebook", "")) or package_notebook)
-            sections = [self._safe_display_name(str(section)) for section in _as_list(raw_page.get("sections")) if str(section).strip()]
-
-            binary_objects: dict[str, Path] = {}
-            for raw_binary in _as_list(raw_page.get("binaryObjects")):
-                if not isinstance(raw_binary, dict):
-                    continue
-                callback_id = _clean_optional_text(raw_binary.get("callbackId"))
-                binary_path = self._exported_path(raw_binary.get("path"), package_output_root)
-                if callback_id and binary_path is not None and binary_path.is_file():
-                    binary_objects[callback_id] = binary_path
-
-            attachments: dict[int, ExportedFile] = {}
-            for raw_attachment in _as_list(raw_page.get("attachments")):
-                if not isinstance(raw_attachment, dict):
-                    continue
-                try:
-                    ordinal = int(raw_attachment.get("ordinal", 0))
-                except (TypeError, ValueError):
-                    continue
-                attachment_path = self._exported_path(raw_attachment.get("path"), package_output_root)
-                if ordinal > 0 and attachment_path is not None and attachment_path.is_file():
-                    attachments[ordinal] = ExportedFile(attachment_path, _clean_optional_text(raw_attachment.get("name")) or attachment_path.name)
-
-            page_link_id = _clean_optional_text(raw_page.get("pageLinkId"))
-            pages.append(
-                ImportPage(
-                    source_path=exported_path,
-                    notebook=notebook,
-                    section_parts=sections,
-                    title=title,
-                    binary_objects=binary_objects,
-                    attachments=attachments,
-                    page_link_id=page_link_id if _PAGE_ID_PATTERN.fullmatch(f"page-id={page_link_id}") else "",
-                )
-            )
-
-        if not pages:
-            raise ImportValidationError(
-                "import.no_pages_importable",
-                "OneNote Desktop hat keine importierbaren Seiten erzeugt.",
-                details={"packagePath": str(package_path)},
-            )
-        return pages, [f"{package_path.name}: {warning}" for warning in raw_warnings]
-
-    def _exported_path(self, raw_value: Any, allowed_root: Path) -> Path | None:
-        raw_path = _clean_optional_text(raw_value)
-        if not raw_path:
-            return None
-        try:
-            candidate = Path(raw_path).resolve()
-        except OSError:
-            return None
-        if not self._is_within(allowed_root, candidate):
-            raise ImportExecutionError(
-                "import.path_escape",
-                "Ein Exportpfad lag unerwartet außerhalb des temporären Exportordners.",
-                details={"exportPath": raw_path},
-            )
-        return candidate
-
-    @staticmethod
-    def _build_export_command(*, script_path: Path, package_path: Path, output_dir: Path, result_path: Path) -> list[str]:
-        return [
-            "powershell.exe",
-            "-NoProfile",
-            "-NonInteractive",
-            "-ExecutionPolicy",
-            "Bypass",
-            "-File",
-            str(script_path),
-            "-PackagePath",
-            str(package_path),
-            "-OutDir",
-            str(output_dir),
-            "-ResultPath",
-            str(result_path),
-        ]
-
-    @staticmethod
-    def _is_within(allowed_root: Path, candidate: Path) -> bool:
-        try:
-            return candidate.resolve().is_relative_to(allowed_root.resolve())
-        except OSError:
-            return False
-
-    def _safe_display_name(self, value: str) -> str:
-        clean = " ".join(str(value or "").replace("_", " ").split())
-        return clean or "OneNote"
-
     def _progress(self, phase: str, processed: int, total: int, current_path: str | None) -> None:
         if self.progress_callback:
             self.progress_callback(phase, processed, total, current_path)
 
 
-_ONENOTE_MISSING_MESSAGE = (
-    "OneNote Desktop wurde auf diesem Rechner nicht gefunden. Der Import von .onepkg-Dateien "
-    "benötigt die Desktop-Version von OneNote (Microsoft 365 oder OneNote 2016)."
-)
+def _name(value: str) -> str:
+    return " ".join(value.replace("_", " ").split()) or "OneNote"
 
 
-def _onenote_desktop_available() -> bool:
-    """True when the OneNote COM server the export script talks to is registered."""
-    if os.name != "nt":
-        return False
-    try:
-        import winreg
+def _extract_zip(source: Path, target: Path) -> None:
+    """Writes only what the reader needs, with names that are valid on Windows."""
+    with SourceReader(max_total_bytes=_MAX_TOTAL_BYTES) as archive:
+        archive.add_zip(source)
+        for entry in archive.entries:
+            parts = [re.sub(r'[<>:"|?*\x00-\x1f]', "_", part).rstrip(". ") or "_" for part in entry.name.split("/")]
+            folded = [part.casefold() for part in parts]
+            wanted = folded[-1].endswith((".one", ".onetoc2")) or any(part.endswith("onefiles") for part in folded[:-1])
+            if not wanted or _RECYCLE_BIN in folded:
+                continue
+            path = target.joinpath(*parts)
+            path.parent.mkdir(parents=True, exist_ok=True)
+            with path.open("xb") as stream:
+                stream.write(archive.read(entry, _MAX_ZIP_FILE_BYTES))
 
-        with winreg.OpenKey(winreg.HKEY_CLASSES_ROOT, r"OneNote.Application\CLSID"):
-            return True
-    except OSError:
-        return False
+
+def _elements(elements: list[dict[str, Any]]) -> Iterator[dict[str, Any]]:
+    for element in elements:
+        yield element
+        for content in element.get("contents", []):
+            for row in content.get("rows", []):
+                for cell in row:
+                    yield from _elements(cell)
+        yield from _elements(element.get("children", []))
+
+
+def _page_elements(page: dict[str, Any]) -> Iterator[dict[str, Any]]:
+    for item in page.get("objects", []):
+        yield from _elements(item.get("elements", []))
+
+
+def _contents(page: dict[str, Any]) -> Iterator[dict[str, Any]]:
+    for element in _page_elements(page):
+        yield from element.get("contents", [])
+
+
+def _is_todo(tag: dict[str, Any]) -> bool:
+    return bool(tag.get("checkbox") or tag.get("done") or tag.get("completed") or _TODO_TAG_NAME_PATTERN.search(str(tag.get("label") or "")))
+
+
+def _tag_labels(page: dict[str, Any]) -> Iterator[str]:
+    for element in _page_elements(page):
+        for tag in element.get("tags", []):
+            if not _is_todo(tag):
+                yield " ".join(str(tag.get("label") or "").split())
 
 
 class _LinkResolver:
@@ -699,155 +397,104 @@ class _ConvertedPage:
     created: datetime | None
     updated: datetime | None
     page_level: int
-    authors: list[str]
     tags: dict[str, str]
-    ink_count: int
+    assets: list[ImportedAsset]
+    messages: list[str]
     missing_media: int
 
 
-def _local_name(element: ET.Element) -> str:
-    return element.tag.rsplit("}", 1)[-1] if "}" in element.tag else element.tag
+def _moment(value: Any) -> datetime | None:
+    """Seconds since 1970; OneNote knows nothing before 1980."""
+    if not isinstance(value, int) or value <= 315532800:
+        return None
+    try:
+        return datetime.fromtimestamp(value, timezone.utc).astimezone()
+    except (OSError, OverflowError, ValueError):
+        return None
 
 
-def _parse_page_xml(path: Path) -> ET.Element:
-    if path.stat().st_size > MAX_PAGE_XML_BYTES:
-        raise ValueError("Die exportierte Seite ist größer als 16 MB.")
-    text = path.read_text(encoding="utf-8-sig")
-    if "<!DOCTYPE" in text[:2048].upper():
-        raise ValueError("Unerwartete DTD im OneNote-Export.")
-    return ET.fromstring(text)
+def _timestamp(value: Any) -> str:
+    moment = _moment(value)
+    return moment.isoformat(timespec="seconds") if moment else ""
 
 
 class _PageConverter:
-    """Turns one OneNote page (2013 page schema) into NickNotes Markdown."""
+    """Turns the JSON of one page into NickNotes Markdown."""
 
-    def __init__(
-        self,
-        root: ET.Element,
-        media_refs: dict[str, str],  # CallbackID -> asset key
-        attachment_refs: dict[int, tuple[str, str]],  # ordinal -> (name, asset key)
-        resolver: _LinkResolver | None = None,
-    ):
-        self.root = root
-        self.media_refs = media_refs
-        self.attachment_refs = attachment_refs
+    def __init__(self, page: dict[str, Any], media: Path, resolver: _LinkResolver | None = None):
+        self.page = page
+        self.media = media
         self.resolver = resolver
-        self.quick_styles: dict[str, str] = {}
-        self.tag_defs: dict[str, ET.Element] = {}
-        for child in root:
-            name = _local_name(child)
-            if name == "QuickStyleDef":
-                self.quick_styles[child.get("index", "")] = child.get("name", "").strip().lower()
-            elif name == "TagDef":
-                self.tag_defs[child.get("index", "")] = child
-        # Attachments are exported in document order, so their ordinal links XML element and exported file.
-        self.file_ordinals: dict[int, int] = {}
-        for element in root.iter():
-            if _local_name(element) in _FILE_ELEMENTS:
-                self.file_ordinals[id(element)] = len(self.file_ordinals) + 1
         self.tags: dict[str, str] = {}
-        self.authors: dict[str, int] = {}
+        self.assets: dict[str, ImportedAsset] = {}
+        self.messages: list[str] = []
         self.ink_count = 0
+        self.unknown_count = 0
+        self.has_formulas = False
         self.missing_media = 0
+        self.images = 0
         self.in_cell = False
 
     def convert(self) -> _ConvertedPage:
         blocks: list[Block] = []
-        for element in self._page_objects_in_reading_order():
-            name = _local_name(element)
-            if name == "Outline":
-                for child in element:
-                    if _local_name(child) == "OEChildren":
-                        self._container(child, "", blocks)
-            else:
-                self._object(element, "", blocks)
-        try:
-            page_level = max(1, int(self.root.get("pageLevel", "1") or 1))
-        except ValueError:
-            page_level = 1
-        created = _parse_onenote_datetime(self.root.get("dateTime"))
-        updated = _parse_onenote_datetime(self.root.get("lastModifiedTime"))
+        for item in self._objects_in_reading_order():
+            self._container(item.get("elements", []), "", blocks)
+        if self.ink_count:
+            self.messages.append(f"{self.ink_count} Freihandelement(e) (Zeichnungen, Handschrift) wurden nicht übernommen.")
+        if self.unknown_count:
+            self.messages.append(f"{self.unknown_count} Element(e) unbekannter Art wurden nicht übernommen.")
+        if self.has_formulas:
+            self.messages.append("Formeln wurden als einfacher Text übernommen, ohne Brüche und Hochstellung.")
+        created = _moment(self.page.get("created"))
+        level = self.page.get("level")
         return _ConvertedPage(
             body=join_blocks(blocks),
             created=created,
-            updated=updated or created,
-            page_level=page_level,
-            authors=list(self.authors)[:10],
+            updated=_moment(self.page.get("updated")) or created,
+            page_level=max(1, level) if isinstance(level, int) else 1,
             tags=self.tags,
-            ink_count=self.ink_count,
+            assets=list(self.assets.values()),
+            messages=self.messages,
             missing_media=self.missing_media,
         )
 
-    def _page_objects_in_reading_order(self) -> list[ET.Element]:
-        # Page objects float freely in OneNote; the XML order is the z-order, not the reading order.
-        keyed: list[tuple[tuple[float, float, int], ET.Element]] = []
+    def _objects_in_reading_order(self) -> list[dict[str, Any]]:
+        # Page objects float freely in OneNote; their stored order is not the reading order.
+        keyed: list[tuple[tuple[float, float, int], dict[str, Any]]] = []
         last_y = last_x = 0.0
-        for index, child in enumerate(self.root):
-            if _local_name(child) not in _PAGE_OBJECT_ELEMENTS:
-                continue
-            position = next((item for item in child if _local_name(item) == "Position"), None)
-            try:
-                last_y = float(position.get("y", last_y)) if position is not None else last_y
-                last_x = float(position.get("x", last_x)) if position is not None else last_x
-            except ValueError:
-                pass
-            keyed.append(((round(last_y), last_x, index), child))
-        return [element for _key, element in sorted(keyed, key=lambda item: item[0])]
+        for index, item in enumerate(self.page.get("objects", [])):
+            last_y = item["y"] if isinstance(item.get("y"), (int, float)) else last_y
+            last_x = item["x"] if isinstance(item.get("x"), (int, float)) else last_x
+            keyed.append(((round(last_y), last_x, index), item))
+        return [item for _key, item in sorted(keyed, key=lambda pair: pair[0])]
 
-    def _container(self, container: ET.Element, indent: str, blocks: list[Block]) -> None:
-        for child in container:
-            name = _local_name(child)
-            if name == "OE":
-                self._oe(child, indent, blocks)
-            elif name == "OEChildren":
-                self._container(child, indent, blocks)
+    def _container(self, elements: list[dict[str, Any]], indent: str, blocks: list[Block]) -> None:
+        number = 0
+        for element in elements:
+            entry = element.get("list")
+            if entry and entry.get("numbered"):
+                start = entry.get("start")
+                number = start if isinstance(start, int) and start > 0 else number + 1
             else:
-                self._object(child, indent, blocks)
+                number = 0
+            marker = (f"{number}." if number else "-") if entry else ""
+            self._element(element, marker, indent, blocks)
 
-    def _object(self, element: ET.Element, indent: str, blocks: list[Block]) -> None:
-        name = _local_name(element)
-        if name == "Table":
-            table = self._table(element)
-            if table:
-                blocks.append(Block("table", table))
-        elif name == "Image":
-            self._append_line(self._image(element), indent, "image", blocks)
-        elif name in _FILE_ELEMENTS:
-            self._append_line(self._file(element), indent, "file", blocks)
-        elif name in _INK_ELEMENTS:
-            self.ink_count += 1
-
-    @staticmethod
-    def _append_line(line: str, indent: str, kind: str, blocks: list[Block]) -> None:
-        if line:
-            # Inside a list item the object stays part of the item instead of breaking the list.
-            blocks.append(Block("list", f"{indent}{line}") if indent else Block(kind, line))
-
-    def _oe(self, oe: ET.Element, indent: str, blocks: list[Block]) -> None:
-        for attribute in ("author", "lastModifiedBy"):
-            author = " ".join(oe.get(attribute, "").split())
-            if author:
-                self.authors[author] = self.authors.get(author, 0) + 1
-        style = self.quick_styles.get(oe.get("quickStyleIndex", ""), "")
-        list_marker = ""
+    def _element(self, element: dict[str, Any], list_marker: str, indent: str, blocks: list[Block]) -> None:
+        style = str(element.get("style") or "").lower()
         todo: tuple[bool, str, str] | None = None
         tag_keys: list[str] = []
+        for tag in element.get("tags", []):
+            todo = self._tag(tag, tag_keys) or todo
         texts: list[str] = []
-        nested: list[ET.Element] = []
-        for child in oe:
-            name = _local_name(child)
-            if name == "List":
-                list_marker = _list_marker(child)
-            elif name == "Tag":
-                todo = self._tag(child, tag_keys) or todo
-            elif name == "T":
-                text = self._text(child, oe.get("style", ""), code=style == "code")
+        others: list[dict[str, Any]] = []
+        for content in element.get("contents", []):
+            if content.get("type") == "text":
+                text = self._text(content.get("runs", []), code=style == "code", heading=style in _HEADING_LEVELS)
                 if text:
                     texts.append(text)
-            elif name in _INK_ELEMENTS:
-                self.ink_count += 1
-            elif name in {"OEChildren", "Table", "Image", *_FILE_ELEMENTS}:
-                nested.append(child)
+            else:
+                others.append(content)
 
         text = " ".join(texts)
         # Code keeps its leading indentation; everything else is trimmed.
@@ -885,19 +532,36 @@ class _PageConverter:
         elif list_marker:
             child_indent = indent + " " * (len(list_marker) + 1)
 
-        for child in nested:
-            if _local_name(child) == "OEChildren":
-                self._container(child, child_indent, blocks)
-            else:
-                self._object(child, child_indent, blocks)
+        for content in others:
+            self._object(content, child_indent, blocks)
+        self._container(element.get("children", []), child_indent, blocks)
 
-    def _tag(self, tag: ET.Element, tag_keys: list[str]) -> tuple[bool, str, str] | None:
-        tag_def = self.tag_defs.get(tag.get("index", ""))
-        name = " ".join((tag_def.get("name", "") if tag_def is not None else "").split())
-        symbol = tag_def.get("symbol", "") if tag_def is not None else ""
-        checked = tag.get("completed", "").lower() == "true"
-        if checked or tag.get("completionDate") or symbol in _TODO_TAG_SYMBOLS or _TODO_TAG_NAME_PATTERN.search(name):
-            return checked, _onenote_timestamp(tag.get("creationDate")), _onenote_timestamp(tag.get("completionDate"))
+    def _object(self, content: dict[str, Any], indent: str, blocks: list[Block]) -> None:
+        kind = content.get("type")
+        if kind == "table":
+            table = self._table(content.get("rows", []))
+            if table:
+                blocks.append(Block("table", table))
+        elif kind == "image":
+            self._append_line(self._image(content), indent, "image", blocks)
+        elif kind == "file":
+            self._append_line(self._file(content), indent, "file", blocks)
+        elif kind == "ink":
+            self.ink_count += 1
+        else:
+            self.unknown_count += 1
+
+    @staticmethod
+    def _append_line(line: str, indent: str, kind: str, blocks: list[Block]) -> None:
+        if line:
+            # Inside a list item the object stays part of the item instead of breaking the list.
+            blocks.append(Block("list", f"{indent}{line}") if indent else Block(kind, line))
+
+    def _tag(self, tag: dict[str, Any], tag_keys: list[str]) -> tuple[bool, str, str] | None:
+        if _is_todo(tag):
+            # A single to-do has no creation time in the file; the page's time stands in.
+            return bool(tag.get("done")), _timestamp(self.page.get("created")), _timestamp(tag.get("completed"))
+        name = " ".join(str(tag.get("label") or "").split())
         key = tag_token(name)
         if key:
             self.tags[key] = name
@@ -905,182 +569,35 @@ class _PageConverter:
                 tag_keys.append(key)
         return None
 
-    def _text(self, element: ET.Element, inherited_style: str, *, code: bool = False) -> str:
-        raw = "".join(element.itertext())
-        if not raw.strip():
-            return ""
-        style = ";".join(part for part in (inherited_style, element.get("style", "")) if part)
-        return _InlineMarkdown(apply_style_traits(set(), style), self.resolver).convert(raw, plain=code)
-
-    def _table(self, table: ET.Element) -> str:
-        rows: list[list[str]] = []
-        for row in table:
-            if _local_name(row) != "Row":
-                continue
-            cells = [self._cell(cell) for cell in row if _local_name(cell) == "Cell"]
-            if cells:
-                rows.append(cells)
-        if not rows:
-            return ""
-        width = max(len(row) for row in rows)
-        normalized = [row + [""] * (width - len(row)) for row in rows]
-        lines = ["| " + " | ".join(normalized[0]) + " |", "| " + " | ".join(["---"] * width) + " |"]
-        lines.extend("| " + " | ".join(row) + " |" for row in normalized[1:])
-        return "\n".join(lines)
-
-    def _cell(self, cell: ET.Element) -> str:
-        blocks: list[Block] = []
-        previous = self.in_cell
-        self.in_cell = True
-        try:
-            for child in cell:
-                if _local_name(child) == "OEChildren":
-                    self._container(child, "", blocks)
-        finally:
-            self.in_cell = previous
-        lines: list[str] = []
-        for block in blocks:
-            lines.extend(line.strip() for line in block.text.split("\n") if line.strip())
-        return "<br>".join(lines).replace("|", "\\|")
-
-    def _image(self, image: ET.Element) -> str:
-        callback_id = ""
-        for child in image:
-            if _local_name(child) == "CallbackID":
-                callback_id = _clean_optional_text(child.get("callbackID"))
-                break
-        source = self.media_refs.get(callback_id)
-        if not source:
-            self.missing_media += 1
-            return "_[Bild aus OneNote nicht übernommen]_"
-        alt = " ".join(image.get("alt", "").split())
-        if not alt or _GENERATED_ALT_TEXT_PATTERN.match(alt):
-            alt = "Bild"
-        return self._asset(source, alt[:120], image=True)
-
-    def _asset(self, key: str, label: str, *, image: bool) -> str:
-        if self.resolver:
-            return self.resolver.links.asset(key, label, image=image)
-        return f"{'!' if image else ''}[{escape_link_label(label)}]({key})"
-
-    def _file(self, element: ET.Element) -> str:
-        ref = self.attachment_refs.get(self.file_ordinals.get(id(element), 0))
-        name = " ".join((element.get("preferredName", "") or Path(element.get("pathSource", "")).name or "Anhang").split())
-        if not ref:
-            self.missing_media += 1
-            return f"_[Anhang „{name}“ aus OneNote nicht übernommen]_"
-        label, source = ref
-        return self._asset(source, label or name, image=False)
-
-
-def _list_marker(list_element: ET.Element) -> str:
-    for child in list_element:
-        name = _local_name(child)
-        if name == "Number":
-            match = re.fullmatch(r"(\d{1,9})[.)]", child.get("text", "").strip())
-            return f"{match.group(1)}." if match else "1."
-        if name == "Bullet":
-            return "-"
-    return "-"
-
-
-def _parse_onenote_datetime(value: Any) -> datetime | None:
-    clean = _clean_optional_text(value)
-    if not clean:
-        return None
-    try:
-        parsed = datetime.fromisoformat(clean.replace("Z", "+00:00"))
-    except ValueError:
-        return None
-    if parsed.tzinfo is None:
-        parsed = parsed.replace(tzinfo=timezone.utc)
-    try:
-        return parsed.astimezone()
-    except (OSError, OverflowError, ValueError):
-        return parsed
-
-
-def _onenote_timestamp(value: Any) -> str:
-    parsed = _parse_onenote_datetime(value)
-    return parsed.isoformat(timespec="seconds") if parsed else ""
-
-
-_VOID_TAGS = {"br", "img", "wbr", "hr", "meta", "link", "input", "col", "area", "base", "source"}
-
-
-class _InlineMarkdown(HTMLParser):
-    """Converts the HTML fragment inside <one:T> into inline Markdown."""
-
-    def __init__(self, base_traits: set[str], resolver: _LinkResolver | None = None):
-        super().__init__(convert_charrefs=True)
-        self.base = frozenset(base_traits)
-        self.resolver = resolver
-        self.stack: list[tuple[str, frozenset[str], int | None]] = []
-        self.runs: list[Run] = []
-        self.links: list[str] = []
-
-    def convert(self, fragment: str, *, plain: bool = False) -> str:
-        try:
-            self.feed(fragment)
-            self.close()
-        except Exception:  # Malformed fragments fall back to their text instead of failing the page.
-            return clean_lines(unescape(re.sub(r"<[^>]+>", "", fragment)), keep_spaces=plain)
-        if plain:
-            return clean_lines("".join(run.text for run in self.runs), keep_spaces=True)
+    def _text(self, raw_runs: list[dict[str, Any]], *, code: bool, heading: bool) -> str:
+        if code:
+            return clean_lines("".join(str(run.get("text") or "") for run in raw_runs), keep_spaces=True)
+        links: list[str] = []
+        runs: list[Run] = []
+        for raw in raw_runs:
+            traits = apply_style_traits(set(), f"font-family:{raw.get('font') or ''}")
+            # A heading is bold by itself.
+            traits.update(name for name in ("bold", "italic", "strike") if raw.get(name) and not (heading and name == "bold"))
+            link = None
+            href = raw.get("link")
+            if href:
+                if not links or links[-1] != href:
+                    links.append(str(href))
+                link = len(links) - 1
+            text = str(raw.get("text") or "")
+            plain = text.translate(_FORMULA_MARKS)
+            self.has_formulas = self.has_formulas or plain != text
+            runs.append(Run(plain, frozenset(traits), link))
         parts: list[str] = []
-        for link, group in groupby(self.runs, key=lambda run: run.link):
-            runs = list(group)
+        for link, group in groupby(runs, key=lambda run: run.link):
             if link is None:
-                parts.append(render_runs(runs, linkify=True))
+                parts.append(render_runs(list(group), linkify=True))
             else:
-                parts.append(self._render_link(self.links[link], render_runs(runs, linkify=False)))
+                parts.append(self._render_link(links[link], render_runs(list(group), linkify=False)))
         return clean_lines("".join(parts))
 
-    def _current(self) -> tuple[frozenset[str], int | None]:
-        if self.stack:
-            _tag, traits, link = self.stack[-1]
-            return traits, link
-        return self.base, None
-
-    def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
-        traits, link = self._current()
-        if tag == "br":
-            self.runs.append(Run("\n", traits, link))
-            return
-        if tag in _VOID_TAGS:
-            return
-        attributes = {key.lower(): value or "" for key, value in attrs}
-        next_traits = apply_style_traits(set(traits), attributes.get("style", ""))
-        if tag in {"b", "strong"}:
-            next_traits.add("bold")
-        elif tag in {"i", "em"}:
-            next_traits.add("italic")
-        elif tag in {"s", "strike", "del"}:
-            next_traits.add("strike")
-        elif tag in {"code", "tt"}:
-            next_traits.add("code")
-        elif tag == "a":
-            self.links.append(attributes.get("href", ""))
-            link = len(self.links) - 1
-        self.stack.append((tag, frozenset(next_traits), link))
-
-    def handle_startendtag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
-        if tag == "br":
-            self.handle_starttag(tag, attrs)
-
-    def handle_endtag(self, tag: str) -> None:
-        # Tolerates OneNote's occasionally unbalanced markup: close up to the matching tag, ignore strays.
-        for index in range(len(self.stack) - 1, -1, -1):
-            if self.stack[index][0] == tag:
-                del self.stack[index:]
-                return
-
-    def handle_data(self, data: str) -> None:
-        traits, link = self._current()
-        self.runs.append(Run(data, traits, link))
-
     def _render_link(self, href: str, label: str) -> str:
-        href = _clean_optional_text(href)
+        href = href.strip()
         label = " ".join(label.split())
         if href.lower().startswith("onenote:"):
             if self.resolver:
@@ -1088,9 +605,75 @@ class _InlineMarkdown(HTMLParser):
             title = _onenote_wiki_target_from_href(href)
             return wikilink(title, label) if title else label
         scheme = urlparse(href).scheme.lower()
-        if not href or not scheme or scheme in BLOCKED_LINK_SCHEMES:
+        if not scheme or scheme in BLOCKED_LINK_SCHEMES:
             return label
         return f"[{escape_link_label(label or href)}]({escape_link_target(href)})"
+
+    def _table(self, rows: list[list[list[dict[str, Any]]]]) -> str:
+        cells = [[self._cell(cell) for cell in row] for row in rows if row]
+        if not cells:
+            return ""
+        width = max(len(row) for row in cells)
+        normalized = [row + [""] * (width - len(row)) for row in cells]
+        lines = ["| " + " | ".join(normalized[0]) + " |", "| " + " | ".join(["---"] * width) + " |"]
+        lines.extend("| " + " | ".join(row) + " |" for row in normalized[1:])
+        return "\n".join(lines)
+
+    def _cell(self, elements: list[dict[str, Any]]) -> str:
+        blocks: list[Block] = []
+        previous = self.in_cell
+        self.in_cell = True
+        try:
+            self._container(elements, "", blocks)
+        finally:
+            self.in_cell = previous
+        lines: list[str] = []
+        for block in blocks:
+            lines.extend(line.strip() for line in block.text.split("\n") if line.strip())
+        return "<br>".join(lines).replace("|", "\\|")
+
+    def _media_path(self, content: dict[str, Any]) -> Path | None:
+        name = str(content.get("file") or "")
+        # The reader names its files itself; anything else is not taken.
+        if not re.fullmatch(r"m\d{5}\.bin", name):
+            return None
+        path = self.media / name
+        return path if path.is_file() else None
+
+    def _image(self, content: dict[str, Any]) -> str:
+        path = self._media_path(content)
+        if not path:
+            self.missing_media += 1
+            return "_[Bild aus OneNote nicht übernommen]_"
+        self.images += 1
+        with path.open("rb") as stream:
+            suffix = _image_suffix_from_bytes(stream.read(64))
+        key = f"image-{self.images}"
+        self.assets[key] = ImportedAsset(key, f"image_{self.images:03d}{suffix}", lambda path=path: path.open("rb"))
+        alt = " ".join(str(content.get("alt") or "").split())
+        if not alt or _GENERATED_ALT_TEXT_PATTERN.match(alt):
+            alt = "Bild"
+        return self._asset(key, alt[:120], image=True)
+
+    def _asset(self, key: str, label: str, *, image: bool) -> str:
+        if self.resolver:
+            return self.resolver.links.asset(key, label, image=image)
+        return f"{'!' if image else ''}[{escape_link_label(label)}]({key})"
+
+    def _file(self, content: dict[str, Any]) -> str:
+        label = " ".join(str(content.get("name") or "").split()) or "Anhang"
+        path = self._media_path(content)
+        if not path:
+            self.missing_media += 1
+            if content.get("tooLarge"):
+                self.messages.append(f"Anhang „{label}“ ist größer als 50 MB und wurde nicht übernommen.")
+            return f"_[Anhang „{label}“ aus OneNote nicht übernommen]_"
+        key = f"file-{path.stem}"
+        stem = Path(label).stem or "Anhang"
+        suffix = Path(label).suffix.lower()
+        suffix = suffix if re.fullmatch(r"\.[a-z0-9]{1,10}", suffix) else ".bin"
+        self.assets[key] = ImportedAsset(key, f"{stem}{suffix}", lambda path=path: path.open("rb"))
+        return self._asset(key, label, image=False)
 
 
 def _onenote_wiki_target_from_href(href: str | None) -> str:
@@ -1126,21 +709,10 @@ def _link_typed_wikilinks(markdown: str, links: LinkPlaceholders, title_ids: dic
     return transform_prose(markdown, lambda part: re.sub(r"\[\[([^\[\]\n]+)\]\]", replace, part))
 
 
-def _read_base64_file(path: Path) -> bytes:
-    if path.stat().st_size > MAX_IMAGE_BASE64_BYTES:
-        raise ValueError("Ein Medienobjekt ist zu groß.")
-    raw = "".join(path.read_text(encoding="ascii", errors="ignore").split())
-    if not raw:
-        raise ValueError("Leere Bilddaten.")
-    try:
-        payload = base64.b64decode(raw, validate=True)
-    except binascii.Error as exc:
-        raise ValueError("Ungültige Base64-Bilddaten.") from exc
-    if len(payload) > MAX_IMAGE_BYTES:
-        raise ValueError("Ein Medienobjekt ist größer als 20 MB.")
-    if not payload:
-        raise ValueError("Leere Bilddaten.")
-    return payload
+def _clean_optional_text(value: Any) -> str:
+    if value is None:
+        return ""
+    return str(value).strip()
 
 
 def _image_suffix_from_bytes(payload: bytes) -> str:
@@ -1162,42 +734,3 @@ def _image_suffix_from_bytes(payload: bytes) -> str:
     if stripped.startswith(b"<svg") or stripped.startswith(b"<?xml"):
         return ".svg"
     return ".png"
-
-
-def _powershell_error_detail(output: str) -> str:
-    """Keeps the first meaningful line of a PowerShell error instead of the whole CLIXML/stack noise."""
-    for line in output.splitlines():
-        clean = line.strip()
-        if not clean or clean.startswith("#< CLIXML") or clean.startswith("+") or clean.lower().startswith(("in zeile", "at line", "categoryinfo", "fullyqualifiederrorid")):
-            continue
-        clean = re.sub(r"^.*?\.ps1\s*:\s*", "", clean)
-        return clean[:400]
-    return ""
-
-
-def _as_list(value: Any) -> list[Any]:
-    # ConvertTo-Json in Windows PowerShell 5.1 turns one-element arrays into plain values.
-    if value is None:
-        return []
-    if isinstance(value, list):
-        return value
-    return [value]
-
-
-def _clean_optional_text(value: Any) -> str:
-    if value is None:
-        return ""
-    return str(value).strip()
-
-
-def _decode_process_output(value: Any) -> str:
-    if value is None:
-        return ""
-    if isinstance(value, bytes):
-        for encoding in ("utf-8-sig", "utf-16", "cp1252"):
-            try:
-                return value.decode(encoding).strip()
-            except UnicodeError:
-                continue
-        return value.decode("utf-8", errors="replace").strip()
-    return str(value).strip()

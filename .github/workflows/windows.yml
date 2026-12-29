@@ -86,6 +86,24 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           git merge-base --is-ancestor HEAD origin/main
           if ($LASTEXITCODE -ne 0) { throw 'Release tags must refer to a commit on main.' }
+      - name: Cache Rust dependencies
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cargo/registry
+            src/onenote-reader/target
+          key: rust-${{ runner.os }}-${{ hashFiles('src/onenote-reader/Cargo.lock', 'src/onenote-reader/rust-toolchain.toml') }}
+      # The toolchain version is pinned in rust-toolchain.toml; the backend tests need the built reader.
+      - name: Build, lint and test the OneNote reader
+        working-directory: src/onenote-reader
+        run: |
+          cargo fmt --check
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          cargo clippy --locked --all-targets -- -D warnings
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          cargo test --locked
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          npm run build:onenote-reader
       - name: Test, lint and build
         run: npm run check
       - name: Verify development startup, menus and keyboard commands
@@ -162,6 +180,13 @@ jobs:
           if ($installedVersion -ne $expectedVersion) {
             throw "Electron runtime version mismatch: expected $expectedVersion, found $installedVersion."
           }
+      - name: Cache Rust dependencies
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cargo/registry
+            src/onenote-reader/target
+          key: rust-${{ runner.os }}-${{ hashFiles('src/onenote-reader/Cargo.lock', 'src/onenote-reader/rust-toolchain.toml') }}
       - name: Package offline Windows installer and Store package
         run: npm run package:win
       - name: Check payload and run installed-runtime smoke

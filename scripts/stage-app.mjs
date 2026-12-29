@@ -36,4 +36,5 @@ for (const [relative, entry] of Object.entries(lock.packages)) {
   }
 }
 notices.push(fs.readFileSync(path.join(root,'dist/PYTHON_NOTICES.txt'),'utf8'))
+notices.push(fs.readFileSync(path.join(root,'dist/RUST_NOTICES.txt'),'utf8'))
 fs.writeFileSync(path.join(target,'THIRD_PARTY_NOTICES.txt'), notices.join('\n'))

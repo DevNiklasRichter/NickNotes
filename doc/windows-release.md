@@ -1,10 +1,10 @@
 # Windows-Paket und Releaseweg
 
-NickNotes wird als vollstaendiges x64-Paket fuer Windows gebaut. Auf dem Zielgeraet werden weder Node.js noch Python benoetigt. Die Installation selbst braucht keine Netzwerkverbindung. OneNote-Import benoetigt zusaetzlich OneNote Desktop; die Kernfunktionen und MCP benoetigen es nicht.
+NickNotes wird als vollstaendiges x64-Paket fuer Windows gebaut. Auf dem Zielgeraet werden weder Node.js noch Python benoetigt. Die Installation selbst braucht keine Netzwerkverbindung. Der OneNote-Import braucht kein installiertes OneNote; sein Leser (`onenote-reader.exe`) liegt neben dem Backend.
 
 ## Entwicklerauftraege
 
-Voraussetzungen: Windows, Node.js 24.14.x, Python 3.13 und ein Checkout. Im Repository:
+Voraussetzungen: Windows, Node.js 24.14.x, Python 3.13, Rust (rustup; Version in `src/onenote-reader/rust-toolchain.toml`) und ein Checkout. Im Repository:
 
 ```powershell
 python -m venv .venv
@@ -138,7 +138,7 @@ Noch erforderlich sind das signierte Endpaket vom Release-Laptop, die manuelle I
 
 Die [Windows-CI](../.github/workflows/windows.yml) baut und prueft Kandidaten. Main-Pushes veroeffentlichen nichts. Ein stabiler Versionstag erzeugt nach allen Pruefungen einen Release-Entwurf ohne Downloadassets; die signierten Enddateien werden spaeter vom Release-Laptop angehaengt. Die Actions sind auf feste offizielle Commits gepinnt. Die Nachweise vom 8. November beschreiben den damaligen Stand.
 
-Eine frische Windows-VM muss vor der oeffentlichen Freigabe noch Installation ohne Entwicklertools, Offlinebetrieb, Upgrade einer synthetischen aelteren NoteBase und Deinstallation pruefen. Windows Sandbox ist auf dem Entwicklungsrechner nicht verfuegbar. Die lokale Paketabnahme ersetzt diesen Nachweis nicht. OneNote COM sowie Linux/macOS benoetigen eigene Plattformabnahmen.
+Eine frische Windows-VM muss vor der oeffentlichen Freigabe noch Installation ohne Entwicklertools, Offlinebetrieb, Upgrade einer synthetischen aelteren NoteBase und Deinstallation pruefen. Windows Sandbox ist auf dem Entwicklungsrechner nicht verfuegbar. Die lokale Paketabnahme ersetzt diesen Nachweis nicht. Linux/macOS benoetigen eigene Plattformabnahmen.
 
 ## Kontrollierter oeffentlicher Releaseablauf
 
