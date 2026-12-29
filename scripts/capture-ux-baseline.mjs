@@ -1488,6 +1488,7 @@ async function verifySettingsDialog() {
     dialog.showOpenDialog=()=>{globalThis.__settingsPickerCalls++;return new Promise(resolve=>{globalThis.__settingsPickerFinish=resolve})}
   })
   try {
+    await dialog.getByRole('group',{name:'Quelle',exact:true}).getByRole('button',{name:/OneNote/}).click()
     const picker=dialog.getByRole('button',{name:'Dateien wählen',exact:true})
     await picker.focus();await page.keyboard.press('Enter');await expect(dialog).toHaveAttribute('aria-busy','true')
     await expect(close()).toBeDisabled();await page.keyboard.press('Escape');await page.mouse.click(4,45)
