@@ -11,6 +11,15 @@ Abschnitt der nächsten Version.
 
 ## [Unreleased]
 
+### Neu
+
+- Du kannst jetzt einen Obsidian-Vault oder einen Ordner mit Markdown-Dateien
+  importieren (z. B. Exporte aus Joplin, Bear oder Typora). Links zwischen
+  Notizen, Tags, Bilder, Anhänge und To-dos werden übernommen; dein Ordner wird
+  nur gelesen, und ein zweiter Import legt nichts doppelt an.
+- Ein Klick auf einen Anhang (z. B. eine PDF) in einer Notiz zeigt die Datei im
+  Windows-Explorer.
+
 ## [2.1.0-rc.9] - 2026-12-29
 
 ### Neu

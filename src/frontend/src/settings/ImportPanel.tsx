@@ -7,8 +7,26 @@ export type ImportOperation = 'picker' | 'preview' | 'import' | null;
 /** Only finished sources are listed; each needs a reader in the backend and a file dialog entry in main.mjs. */
 const IMPORT_SOURCES = [
     {
+        kind: 'markdown',
+        name: 'Obsidian',
+        title: 'Obsidian und Markdown',
+        unit: 'Notizen',
+        description: 'Ein Obsidian-Vault oder ein Ordner mit Markdown-Dateien, z. B. aus Joplin, Bear oder Typora.',
+        steps: [
+            'Obsidian: Es ist kein Export nötig, der Vault-Ordner reicht.',
+            'Andere Programme: als „Markdown“ (bei Joplin „Markdown + Front Matter“) in einen Ordner exportieren.',
+            'Den Ordner hier auswählen. Er wird nur gelesen.',
+        ],
+        chooseLabel: 'Ordner wählen',
+        folder: true,
+        fileHint: ['Ordner', 'Ordner'],
+        confirm: '',
+        preparing: 'Die Notizen werden gelesen ...',
+    },
+    {
         kind: 'onenote',
         name: 'OneNote',
+        title: 'OneNote',
         unit: 'Seiten',
         description: 'Notizbücher als OneNote-Paket (.onepkg). Benötigt OneNote Desktop auf diesem Rechner.',
         steps: [
@@ -16,7 +34,9 @@ const IMPORT_SOURCES = [
             'Als Format „OneNote-Paket (*.onepkg)“ speichern.',
             'Die Datei hier auswählen.',
         ],
-        fileHint: '.onepkg-Datei',
+        chooseLabel: 'Dateien wählen',
+        folder: false,
+        fileHint: ['.onepkg-Datei', '.onepkg-Dateien'],
         confirm: 'Der Import von .onepkg-Dateien benötigt OneNote Desktop. OneNote kann während des Imports sichtbar geöffnet werden. Import fortsetzen?',
         preparing: 'OneNote bereitet die Seiten vor ...',
     },
@@ -42,6 +62,7 @@ export function ImportPanel({ hidden, backendUrl, vaultLoaded, operation, onOper
     const [source, setSource] = useState<ImportSource>(IMPORT_SOURCES[0]);
     const [sourcePaths, setSourcePaths] = useState<string[]>([]);
     const [targetFolder, setTargetFolder] = useState<string>(IMPORT_SOURCES[0].name);
+    const [targetEdited, setTargetEdited] = useState(false);
     const [preview, setPreview] = useState<ImportPreviewResponse | null>(null);
     const [status, setStatus] = useState<ImportStatusResponse | null>(null);
     const [result, setResult] = useState<ImportResponse['import'] | null>(null);
@@ -79,6 +100,7 @@ export function ImportPanel({ hidden, backendUrl, vaultLoaded, operation, onOper
         setSource(next);
         setSourcePaths([]);
         setTargetFolder(next.name);
+        setTargetEdited(false);
         reset();
     };
     const run = async (next: Exclude<ImportOperation, null>, action: () => Promise<void>) => {
@@ -98,15 +120,19 @@ export function ImportPanel({ hidden, backendUrl, vaultLoaded, operation, onOper
     const chooseSources = () => run('picker', async () => {
         const selected = await window.nicknotes?.selectImportSources?.(source.kind);
         if (!selected?.length) return;
-        setSourcePaths((previous) => [...previous, ...selected.filter((path) => !previous.includes(path))]);
+        setSourcePaths((previous) => source.folder ? selected.slice(0, 1) : [...previous, ...selected.filter((path) => !previous.includes(path))]);
+        if (!targetEdited) setTargetFolder(source.name);
         reset();
     });
     const loadPreview = () => run('preview', async () => {
         reset();
-        setPreview(await apiRequest<ImportPreviewResponse>(backendUrl, '/imports/preview', { method: 'POST', body: request() }));
+        const next = await apiRequest<ImportPreviewResponse>(backendUrl, '/imports/preview', { method: 'POST', body: request() });
+        setPreview(next);
+        // A folder turns out to be plain Markdown only once it has been read.
+        if (!targetEdited && next.sourceName) setTargetFolder(next.sourceName);
     });
     const startImport = async () => {
-        if (isBlocked() || !window.confirm(source.confirm)) return;
+        if (isBlocked() || (source.confirm && !window.confirm(source.confirm))) return;
         await run('import', async () => {
             reset();
             const response = await apiRequest<ImportResponse>(backendUrl, '/imports/start', { method: 'POST', body: request() });
@@ -135,7 +161,7 @@ export function ImportPanel({ hidden, backendUrl, vaultLoaded, operation, onOper
                 <div className="import-source-options" role="group" aria-label="Quelle">
                     {IMPORT_SOURCES.map((entry) => (
                         <button key={entry.kind} type="button" aria-pressed={entry.kind === source.kind} onClick={() => selectSource(entry)} disabled={pending}>
-                            <strong>{entry.name}</strong>
+                            <strong>{entry.title}</strong>
                             <small>{entry.description}</small>
                         </button>
                     ))}
@@ -148,7 +174,7 @@ export function ImportPanel({ hidden, backendUrl, vaultLoaded, operation, onOper
                             {source.steps.map((step) => <li key={step}>{step}</li>)}
                         </ol>
                     </div>
-                    <button type="button" onClick={() => void chooseSources()} disabled={locked}>Dateien wählen</button>
+                    <button type="button" onClick={() => void chooseSources()} disabled={locked}>{source.chooseLabel}</button>
                 </div>
 
                 {sourcePaths.length ? (
@@ -171,7 +197,7 @@ export function ImportPanel({ hidden, backendUrl, vaultLoaded, operation, onOper
                 {preview ? (
                     <div className="import-preview-box">
                         <div className="import-preview-stats">
-                            <span>{preview.sources.length} {source.fileHint}{preview.sources.length === 1 ? '' : 'en'}</span>
+                            <span>{preview.sources.length} {source.fileHint[preview.sources.length === 1 ? 0 : 1]}</span>
                             <span>{preview.notes === null ? `${source.unit} werden beim Import ermittelt` : `${preview.notes} ${source.unit}`}</span>
                             {preview.attachments === null ? null : <span>{preview.attachments} Anhänge</span>}
                             {preview.tags === null ? null : <span>{preview.tags} Tags</span>}
@@ -185,7 +211,7 @@ export function ImportPanel({ hidden, backendUrl, vaultLoaded, operation, onOper
                 ) : null}
 
                 <label htmlFor="settings-import-target">Zielordner in der NoteBase</label>
-                <input id="settings-import-target" value={targetFolder} onChange={(event) => setTargetFolder(event.target.value)} placeholder="Leer lassen für oberste Ebene" disabled={locked}/>
+                <input id="settings-import-target" value={targetFolder} onChange={(event) => { setTargetFolder(event.target.value); setTargetEdited(true); }} placeholder="Leer lassen für oberste Ebene" disabled={locked}/>
                 <div className="import-actions">
                     <button type="button" className="primary" onClick={() => void startImport()} disabled={locked || sourcePaths.length === 0}>
                         {operation === 'import' ? 'Wird importiert …' : 'Import starten'}

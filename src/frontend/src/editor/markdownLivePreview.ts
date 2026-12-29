@@ -537,7 +537,7 @@ function createRenderedMarkdownLinkElement(text: string, url: string): HTMLEleme
   element.title = url
   element.setAttribute('role', 'link')
 
-  if (normalizeExternalUrl(url)) {
+  if (normalizeExternalUrl(url) || isMediaLink(url)) {
     element.dataset.tableInlineAction = 'true'
     element.addEventListener('pointerdown', (event) => {
       if (event.button !== 0) {
@@ -545,7 +545,7 @@ function createRenderedMarkdownLinkElement(text: string, url: string): HTMLEleme
       }
       event.preventDefault()
       event.stopPropagation()
-      void openExternalUrl(url)
+      void (isMediaLink(url) ? showMediaFile(url) : openExternalUrl(url))
     })
   }
 
@@ -2277,6 +2277,21 @@ function findLinkUrlFromPointerEvent(view: EditorView, event: MouseEvent | Point
   return (findMarkdownLinkUrlAtPosition(view.state, position) ?? findLinkUrlAtPosition(view.state, position) ?? '').trim()
 }
 
+function isMediaLink(url: string): boolean {
+  return url.startsWith('/.media/')
+}
+
+async function showMediaFile(source: string): Promise<void> {
+  try {
+    const result = await window.nicknotes?.showMediaFile?.(source)
+    if (result && !result.ok) {
+      window.alert(result.message || 'Der Anhang konnte nicht angezeigt werden.')
+    }
+  } catch {
+    window.alert('Der Anhang konnte nicht angezeigt werden.')
+  }
+}
+
 function normalizeExternalUrl(rawUrl: string): string {
   const cleanUrl = rawUrl.trim()
   if (/^(https?:\/\/|mailto:|file:\/\/)/i.test(cleanUrl)) {
@@ -2315,14 +2330,14 @@ function openLinkFromPointerEvent(view: EditorView, event: MouseEvent | PointerE
   const target = event.target
   const widget = target instanceof HTMLElement ? target.closest<HTMLElement>('.cm-md-markdown-link-widget') : null
   const rawUrl = widget?.dataset.url ?? findLinkUrlFromPointerEvent(view, event)
-  const url = normalizeExternalUrl(rawUrl)
+  const url = isMediaLink(rawUrl) ? rawUrl : normalizeExternalUrl(rawUrl)
   if (!url) {
     return false
   }
 
   event.preventDefault()
   event.stopPropagation()
-  void openExternalUrl(url)
+  void (isMediaLink(url) ? showMediaFile(url) : openExternalUrl(url))
   return true
 }
 

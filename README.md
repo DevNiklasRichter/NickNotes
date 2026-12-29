@@ -87,7 +87,7 @@ zentral in `.system/tag_groups.json` gepflegt. Jeder Tag bekommt eine eigene Üb
 - **Geteilte Ansicht** mit mehreren Editorgruppen und Registerkarten
 - **Absturzsicher**: Entwürfe, Tags und Task-Abschlüsse sind gegen Abbrüche mitten im Schreiben geschützt;
   gelöschte NoteBases landen im Windows-Papierkorb
-- **OneNote-Import** für den Umstieg
+- **Import für den Umstieg**: Obsidian-Vaults, Markdown-Ordner und OneNote, mit Links, Tags und Anhängen
 - **Komplett per Tastatur bedienbar**, mit Befehlsübersicht auf **F1** – siehe [Tastatur und Menüs](doc/keyboard-and-menus.md)
 - **Updates auf Wunsch**: signierte Pakete prüfen auf neue stabile Versionen, installiert wird nur nach deiner Bestätigung
 

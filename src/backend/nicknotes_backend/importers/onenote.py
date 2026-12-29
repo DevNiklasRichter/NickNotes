@@ -327,6 +327,7 @@ class OneNoteReader:
     source = "onenote"
     label = "OneNote"
     noun = "Seite"
+    plural = "Seiten"
 
     def __init__(
         self,

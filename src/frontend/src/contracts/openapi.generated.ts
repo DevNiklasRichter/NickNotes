@@ -1743,6 +1743,11 @@ export interface components {
         };
         /** ImportPreviewResponse */
         ImportPreviewResponse: {
+            /**
+             * Sourcename
+             * @default
+             */
+            sourceName: string;
             /** Sources */
             sources: string[];
             /**
@@ -1772,9 +1777,9 @@ export interface components {
         ImportRequest: {
             /**
              * Kind
-             * @constant
+             * @enum {string}
              */
-            kind: "onenote";
+            kind: "markdown" | "onenote";
             /** Sourcepaths */
             sourcePaths?: string[];
             /**
@@ -1782,7 +1787,7 @@ export interface components {
              * @default
              */
             targetFolder: string;
-            options?: components["schemas"]["OneNoteImportOptions"];
+            options?: components["schemas"]["NoImportOptions"];
         };
         /** ImportResponse */
         ImportResponse: {
@@ -1927,6 +1932,11 @@ export interface components {
         } & {
             [key: string]: unknown;
         };
+        /**
+         * NoImportOptions
+         * @description For sources without options.
+         */
+        NoImportOptions: Record<string, never>;
         /** NoteAddResponse */
         NoteAddResponse: {
             /**
@@ -2331,11 +2341,6 @@ export interface components {
         } & {
             [key: string]: unknown;
         };
-        /**
-         * OneNoteImportOptions
-         * @description OneNote has no options yet.
-         */
-        OneNoteImportOptions: Record<string, never>;
         /** OperationStatusResponse */
         OperationStatusResponse: {
             /**

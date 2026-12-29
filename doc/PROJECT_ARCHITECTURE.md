@@ -149,7 +149,7 @@ werden gemeinsam projiziert. Task-Typen gelten unabhaengig vom Ordner.
 ### Import aus anderen Tools
 
 Das Paket `nicknotes_backend/importers/` trennt Lesen und Schreiben. Ein Leser je
-Quelle (`ImportReader`, derzeit nur `onenote.py`) liefert neutrale Datensaetze
+Quelle (`ImportReader`: `markdown.py`, `onenote.py`) liefert neutrale Datensaetze
 und schreibt nie in die NoteBase. Er arbeitet in zwei Durchgaengen: erst alle
 Koepfe (`NoteHead`), dann Notiz fuer Notiz (`ImportedNote`). Links auf Notizen
 und Medien stehen dabei als Platzhalter mit Zufalls-Token im Text. Der eine
@@ -157,7 +157,9 @@ Schreiber (`writer.py`) plant zwischen den Durchgaengen alle Zielpfade, ersetzt
 die Platzhalter ausserhalb von Code (`[[voller/Pfad|Text]]`, in Tabellen ohne
 Alias; fehlende Ziele als Klartext mit Hinweis), legt Medien im Medienordner der
 Notiz ab und schreibt jede Notiz unter eigenem `SourceJournal`; eine kaputte
-Notiz bricht den Lauf nicht ab. Reindex, Tags (`VaultManager.register_tags`:
+Notiz bricht den Lauf nicht ab. Ordner namens `daily`, `tags` oder `tasks`
+auf oberster Ebene erhalten den Quellennamen als Zusatz, damit sie nicht in den
+Systemordnern landen. Reindex, Tags (`VaultManager.register_tags`:
 ein Schreibvorgang, ein Neuaufbau der Tagseiten) und Graph folgen einmal am Ende.
 
 Routen: `POST /imports/preview`, `POST /imports/start` mit
@@ -176,6 +178,24 @@ nicht in der offenen NoteBase liegen. `archive.py` liest ZIPs und Ordner ohne
 Entpacken auf Pfade: keine Pfadausbrueche oder Verknuepfungen, verschachtelte
 ZIPs eine Stufe tief, XML ohne eigene Entities; die Grenzen aus `config.py`
 (`IMPORT_MAX_*`) zaehlen beim Lesen.
+
+Markdown und Obsidian (`kind: markdown`, ein Ordner): Ein Ordner mit
+`.obsidian/` ergibt `import_source: obsidian`, sonst `markdown`; `import_id` ist
+`<Ordnername>/<relativer Pfad>`. Punkt-Ordner und `node_modules` bleiben aussen
+vor; `.canvas`, `.base` und `.excalidraw.md` werden nur gemeldet. Linkziele
+werden in dieser Reihenfolge gesucht: Pfad ab Ordner, relativ zur Notiz,
+eindeutige Pfadendung, eindeutiger Alias; bei Mehrdeutigkeit gewinnt derselbe
+Ordner, sonst bleibt der Link Text. Fenced Code, Inline-Code, Kommentare,
+Formeln, Web-Adressen und HTML-Tags bleiben unveraendert. `#a/b` wird
+`{tag:a/b}` (ohne Ebene Gruppe `topic`), `📅` in To-dos wird `@Datum`, eigene
+Checkbox-Zeichen werden `- [ ]` mit dem Zeichen als Text. Nicht lesbares
+Frontmatter bleibt als YAML-Codeblock am Anfang der Notiz. Nur verwendete
+Dateien werden kopiert, je Notiz.
+
+Anhang-Links (`/.media/...`) zeigt ein Klick im Editor im Windows-Explorer
+(`shell:showMediaFile`); die Datei wird nie geoeffnet. Der Hauptprozess fragt den
+NoteBase-Pfad beim Dienst ab und erlaubt nur Dateien, die aufgeloest unter
+`.media/` liegen (`src/desktop/media-path.mjs`).
 
 OneNote: OneNote Desktop exportiert eine `.onepkg` per COM, pro Seite entsteht
 eine Notiz unter `<Ziel>/<Notizbuch>/<Abschnittsgruppen>/<Abschnitt>/`.

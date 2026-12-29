@@ -114,7 +114,9 @@ def resolve_source_paths(
 @dataclass(frozen=True)
 class SourceEntry:
     name: str  # relativ, mit "/" getrennt, ohne ".."
-    _open: Callable[[], BinaryIO]
+    open: Callable[[], BinaryIO]  # ungezaehlt; wer alles lesen will, nimmt SourceReader.read
+    created: float | None = None  # nur bei Ordnern bekannt
+    modified: float | None = None
 
 
 class SourceReader:
@@ -128,7 +130,8 @@ class SourceReader:
         self.max_total_bytes = max_total_bytes
         self.entries: list[SourceEntry] = []
         self.rejected: list[str] = []
-        self._read: dict[int, int] = {}
+        self._read: dict[int, int] = {}  # id(entry) -> bytes already counted
+        self._total = 0
         self._closers: list[Callable[[], None]] = []
 
     def __enter__(self) -> "SourceReader":
@@ -144,7 +147,8 @@ class SourceReader:
     def add_zip(self, path: Path) -> None:
         self._add_zip_stream(path.open("rb"), path.name, nested=False)
 
-    def add_folder(self, root: Path) -> None:
+    def add_folder(self, root: Path, *, skip: Callable[[str, bool], bool] = lambda _name, _is_dir: False) -> None:
+        """`skip(name, is_dir)` leaves files and whole subfolders out."""
         root = root.resolve()
         pending = [root]
         while pending:
@@ -155,19 +159,24 @@ class SourceReader:
                     # Verknuepfungen koennten aus der Quelle herausfuehren.
                     if child.is_symlink() or path.is_junction():
                         continue
-                    if child.is_dir(follow_symlinks=False):
+                    is_dir = child.is_dir(follow_symlinks=False)
+                    if skip(child.name, is_dir):
+                        continue
+                    if is_dir:
                         pending.append(path)
-                    else:
-                        self._add(path.relative_to(root).as_posix(), lambda path=path: path.open("rb"))
+                        continue
+                    info = child.stat(follow_symlinks=False)
+                    created = getattr(info, "st_birthtime", info.st_ctime)
+                    self._add(path.relative_to(root).as_posix(), lambda path=path: path.open("rb"), created, info.st_mtime)
 
     def read(self, entry: SourceEntry, max_bytes: int) -> bytes:
         """Liest hoechstens `max_bytes`; ein groesserer Eintrag ist ein Fehler."""
         key = id(entry)
-        others = sum(self._read.values()) - self._read.get(key, 0)
+        others = self._total - self._read.get(key, 0)
         chunks: list[bytes] = []
         size = 0
         try:
-            with entry._open() as stream:
+            with entry.open() as stream:
                 while chunk := stream.read(min(_CHUNK_BYTES, max_bytes - size + 1)):
                     size += len(chunk)
                     if size > max_bytes:
@@ -179,20 +188,21 @@ class SourceReader:
                 raise
             raise ImportValidationError("import.invalid_archive", f"Eintrag ist beschädigt oder verschlüsselt: {entry.name}") from exc
         self._read[key] = size
+        self._total = others + size
         return b"".join(chunks)
 
     def _check_total(self, total: int) -> None:
         if total > self.max_total_bytes:
             raise ImportValidationError("import.archive_too_large", "Die entpackte Quelle ist zu groß.")
 
-    def _add(self, name: str, opener: Callable[[], BinaryIO]) -> None:
+    def _add(self, name: str, opener: Callable[[], BinaryIO], created: float | None = None, modified: float | None = None) -> None:
         parts = [part for part in name.split("/") if part not in {"", "."}]
         if not parts or name.startswith("/") or ".." in parts or "\\" in name or re.match(r"^[A-Za-z]:", parts[0]):
             self.rejected.append(name)
             return
         if len(self.entries) >= self.max_entries:
             raise ImportValidationError("import.too_many_entries", f"Die Quelle enthält mehr als {self.max_entries} Einträge.")
-        self.entries.append(SourceEntry("/".join(parts), opener))
+        self.entries.append(SourceEntry("/".join(parts), opener, created, modified))
 
     def _add_zip_stream(self, stream: BinaryIO, label: str, *, nested: bool) -> None:
         self._closers.append(stream.close)
@@ -218,9 +228,9 @@ class SourceReader:
             self._add(name, lambda info=info: archive.open(info))
 
     def _spool(self, entry: SourceEntry, target: BinaryIO) -> None:
-        used = sum(self._read.values())
+        used = self._total
         try:
-            with entry._open() as source:
+            with entry.open() as source:
                 while chunk := source.read(_CHUNK_BYTES):
                     used += len(chunk)
                     self._check_total(used)
@@ -229,7 +239,7 @@ class SourceReader:
             if isinstance(exc, ImportValidationError):
                 raise
             raise ImportValidationError("import.invalid_archive", f"Eintrag ist beschädigt oder verschlüsselt: {entry.name}") from exc
-        self._read[id(target)] = target.tell()
+        self._total = used
         target.seek(0)
 
 

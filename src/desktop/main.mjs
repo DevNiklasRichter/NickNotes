@@ -10,6 +10,7 @@ import {createBackendService} from './backend-service.mjs'
 import {CAPTURE_SHORTCUTS, DesktopSettingsStore, OVERVIEW_TIMES, shortcutLabel} from './desktop-settings.mjs'
 import {createQuickCaptureWindow} from './quick-capture-window.mjs'
 import {createStartupTask} from './startup-task.mjs'
+import {resolveMediaFile} from './media-path.mjs'
 
 const __filename = fileURLToPath(import.meta.url)
 const __dirname = path.dirname(__filename)
@@ -93,6 +94,9 @@ const updates=createUpdateService({
   },
 })
 const IMPORT_DIALOGS = {
+  markdown: {
+    properties: ['openDirectory'],
+  },
   onenote: {
     properties: ['openFile', 'multiSelections'],
     filters: [{ name: 'OneNote-Paketdateien', extensions: ['onepkg'] }],
@@ -507,6 +511,23 @@ app.whenReady().then(async () => {
       console.warn('[nicknotes-security] failed to open external URL', { url, error: String(error) })
       return { ok: false, code: 'launch_failed', message: 'Externe URL konnte nicht geöffnet werden.' }
     }
+  })
+
+  // Shows an attachment in the Explorer. It is never opened or started from here.
+  handle('shell:showMediaFile', async (_event, source) => {
+    let noteBasePath = ''
+    try {
+      // The open NoteBase comes from the service, not from the page.
+      const response = await net.fetch(`http://127.0.0.1:${BACKEND_PORT}/state`,
+        {headers: {Authorization: `Bearer ${API_TOKEN}`}, signal: AbortSignal.timeout(5000)})
+      if (response.ok) noteBasePath = (await response.json()).noteBasePath
+    } catch (error) {
+      console.warn('[nicknotes-security] NoteBase path unavailable', String(error))
+    }
+    const decision = resolveMediaFile(noteBasePath, source)
+    if (!decision.allowed) return { ok: false, code: decision.code, message: decision.message }
+    shell.showItemInFolder(decision.path)
+    return { ok: true, code: 'ok', message: '' }
   })
 
   handle('shell:openPathInFileExplorer', async (_event, rawPath) => {

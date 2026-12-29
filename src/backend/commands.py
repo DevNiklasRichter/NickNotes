@@ -177,17 +177,17 @@ class UiSettingsUpdateRequest(BaseModel):
     explorer: dict[str, Any] | None = None
 
 
-class OneNoteImportOptions(BaseModel):
-    """OneNote has no options yet."""
+class NoImportOptions(BaseModel):
+    """For sources without options."""
     model_config = ConfigDict(extra="forbid")
 
 
 class ImportRequest(BaseModel):
     """One import source kind; `options` is validated per kind."""
-    kind: Literal["onenote"]
+    kind: Literal["markdown", "onenote"]
     source_paths: list[str] = Field(default_factory=list, alias="sourcePaths")
     target_folder: str = Field(default="", alias="targetFolder")
-    options: OneNoteImportOptions = Field(default_factory=OneNoteImportOptions)
+    options: NoImportOptions = Field(default_factory=NoImportOptions)
 
 
 class TodoToggleRequest(BaseModel):

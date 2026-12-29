@@ -67,10 +67,10 @@ class ImportWriter:
 
     def run(self, source_paths: list[str], target_folder: str = "") -> dict[str, Any]:
         reader = self.reader
-        reader.check_ready()
-        target_base = self.resolve_target_base(target_folder)
-        result = ImportResult(target_folder="" if target_base == self.vault.vault_path else self._relative(target_base))
         try:
+            reader.check_ready()
+            target_base = self.resolve_target_base(target_folder)
+            result = ImportResult(target_folder="" if target_base == self.vault.vault_path else self._relative(target_base))
             self._import_notes(target_base, result)
         finally:
             reader.close()
@@ -99,7 +99,7 @@ class ImportWriter:
             new_heads.append(head)
         if result.skipped_duplicates:
             result.add_warning(
-                f"{result.skipped_duplicates} {reader.noun}(n) waren bereits in dieser NoteBase importiert und wurden übersprungen."
+                f"Bereits in dieser NoteBase importiert und übersprungen: {result.skipped_duplicates} {reader.noun if result.skipped_duplicates == 1 else reader.plural}."
             )
 
         planned = self._planned_note_paths(new_heads, target_base)
@@ -107,7 +107,7 @@ class ImportWriter:
         for head in new_heads:
             targets[head.source_id.casefold()] = self._wiki_target(planned[head.source_id])
 
-        phase = f"{reader.label}-{reader.noun}n werden importiert ..."
+        phase = f"{reader.label}-{reader.plural} werden importiert ..."
         total = len(new_heads)
         for head in new_heads:
             self._progress(phase, result.imported_notes, total, head.title)
@@ -165,6 +165,9 @@ class ImportWriter:
         reserved: set[str] = set()
         for head in heads:
             folders = [safe_path_token(self.vault, part, label) for part in head.folder]
+            # "daily", "tags" and "tasks" belong to NickNotes; tag pages are even rebuilt from scratch.
+            if folders and self.vault._is_creation_locked_path(target_base / folders[0]):
+                folders[0] = f"{folders[0]}_{self.reader.label}"
             note_dir = target_base.joinpath(*folders)
             if folders and len(str(note_dir)) > MAX_NOTE_PATH_LENGTH - 30:
                 # Deep folder trees would exceed the Windows path limit; keep the note in its top folder.
@@ -221,8 +224,10 @@ class ImportWriter:
         if len(note.body.encode("utf-8")) > IMPORT_MAX_NOTE_BYTES:
             raise ValueError(f"Der Text ist größer als {IMPORT_MAX_NOTE_BYTES // (1024 * 1024)} MB.")
         warnings = list(note.warnings)
-        media = self._write_assets(note, self.vault.note_media_directory(note_path))
+        media = self._write_assets(note, self.vault.note_media_directory(note_path), location, warnings)
         body, missing = self._resolve_links(note.body, targets, media, location, warnings)
+        # A leading "---" would be read as a second frontmatter block; "***" is the same horizontal rule.
+        body = re.sub(r"\A([\ufeff\n]*)---(?=\n)", r"\1***", body)
 
         now = datetime.now().astimezone()
         created = note.created or now
@@ -272,7 +277,7 @@ class ImportWriter:
             warnings.append(f"{noun} „{location}“: {missing} Bild(er) oder Anhang/Anhänge fehlen und sind in der Notiz markiert.")
         return note_path, len(media), warnings, tags
 
-    def _write_assets(self, note: ImportedNote, media_dir: Path) -> dict[str, str]:
+    def _write_assets(self, note: ImportedNote, media_dir: Path, location: str, warnings: list[str]) -> dict[str, str]:
         links: dict[str, str] = {}
         for asset in note.assets:
             try:
@@ -281,6 +286,8 @@ class ImportWriter:
             except (OSError, ValueError, zipfile.BadZipFile, ImportSourceError):
                 continue
             if len(payload) > IMPORT_MAX_ATTACHMENT_BYTES:
+                limit = IMPORT_MAX_ATTACHMENT_BYTES // (1024 * 1024)
+                warnings.append(f"{self.reader.noun} „{location}“: Anhang „{asset.name}“ ist größer als {limit} MB und wurde nicht übernommen.")
                 continue
             original = Path(asset.name)
             suffix = original.suffix.lower()

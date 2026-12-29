@@ -46,6 +46,7 @@ contextBridge.exposeInMainWorld('nicknotes', {
   windowAction: (action) => ipcRenderer.invoke('window:action', action),
   editText: (action) => ipcRenderer.invoke('editor:action', action),
   openExternalUrl: (url) => ipcRenderer.invoke('shell:openExternal', url),
+  showMediaFile: (source) => ipcRenderer.invoke('shell:showMediaFile', source),
   openPathInFileExplorer: (path) => ipcRenderer.invoke('shell:openPathInFileExplorer', path),
   setWindowTheme: (theme) => ipcRenderer.invoke('window:set-theme', theme),
   setUnsavedChanges: (hasUnsavedChanges) => ipcRenderer.send('app:set-unsaved', Boolean(hasUnsavedChanges)),

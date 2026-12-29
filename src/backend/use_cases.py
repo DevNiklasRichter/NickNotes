@@ -4,6 +4,7 @@ import logging
 import hashlib
 import sqlite3
 import traceback
+from contextlib import closing
 from datetime import date, datetime
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
@@ -282,7 +283,8 @@ class PreviewImportUseCase:
     def execute(self, service: "BackendApiService", req: Any) -> dict[str, Any]:
         vault, _indexer = service.require_loaded()
         try:
-            return create_reader(req.kind, req.source_paths, req.options, vault).preview().as_dict()
+            with closing(create_reader(req.kind, req.source_paths, req.options, vault)) as reader:
+                return reader.preview().as_dict()
         except ImportSourceError as exc:
             raise ValidationDomainError(
                 exc.message,
