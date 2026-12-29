@@ -17,6 +17,9 @@ MAX_REPORTED_WARNINGS = 200
 _UMLAUT_TRANSLATION = str.maketrans({"ä": "ae", "ö": "oe", "ü": "ue", "Ä": "Ae", "Ö": "Oe", "Ü": "Ue", "ß": "ss"})
 _WINDOWS_RESERVED_NAMES = {"CON", "PRN", "AUX", "NUL", *(f"COM{n}" for n in range(1, 10)), *(f"LPT{n}" for n in range(1, 10))}
 
+_QUOTE_PREFIX = re.compile(r"^(?:[ \t]*>)*[ \t]*")
+_TABLE_DELIMITER = re.compile(r"^\|?[ \t]*:?-+:?[ \t]*(?:\|[ \t]*:?-+:?[ \t]*)*\|?[ \t]*$")
+
 ProgressCallback = Callable[[str, int, int, "str | None"], None]
 
 
@@ -84,9 +87,10 @@ class ImportPreview:
     attachments: int | None = None
     tags: int | None = None
     warnings: list[str] = field(default_factory=list)
+    source_name: str = ""  # erkannte Quelle, z. B. "Obsidian"
 
     def as_dict(self) -> dict[str, Any]:
-        return {"sources": self.sources, "notes": self.notes, "attachments": self.attachments, "tags": self.tags, "warnings": self.warnings}
+        return {"sourceName": self.source_name, "sources": self.sources, "notes": self.notes, "attachments": self.attachments, "tags": self.tags, "warnings": self.warnings}
 
 
 @dataclass
@@ -149,12 +153,20 @@ class LinkPlaceholders:
 
     def mark_table_rows(self, body: str) -> str:
         """Markiert Platzhalter in Tabellenzeilen, dort darf der Ersatz kein `|` enthalten."""
-        return "\n".join(
-            line.replace(f"{self.token}note;", f"{self.token}tnote;").replace(f"{self.token}asset;", f"{self.token}tasset;")
-            if line.lstrip().startswith("|")
-            else line
-            for line in body.split("\n")
-        )
+        lines = body.split("\n")
+        bare = [_QUOTE_PREFIX.sub("", line) for line in lines]
+        rows = {index for index, line in enumerate(bare) if line.startswith("|")}
+        # Tables without a leading pipe are recognised by their delimiter row.
+        for index, line in enumerate(bare):
+            if index and "|" in line and _TABLE_DELIMITER.match(line) and "|" in bare[index - 1]:
+                rows.add(index - 1)
+                for row in range(index, len(bare)):
+                    if "|" not in bare[row]:
+                        break
+                    rows.add(row)
+        for index in rows:
+            lines[index] = lines[index].replace(f"{self.token}note;", f"{self.token}tnote;").replace(f"{self.token}asset;", f"{self.token}tasset;")
+        return "\n".join(lines)
 
     @staticmethod
     def decode(payload: str) -> list[str]:
@@ -172,6 +184,7 @@ class ImportReader(Protocol):
     source: str  # Wert von `import_source`
     label: str  # Anzeigename
     noun: str  # "Seite" oder "Notiz" in Meldungen
+    plural: str
     links: LinkPlaceholders
     warnings: list[str]  # Hinweise zur Quelle als Ganzes
 

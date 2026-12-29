@@ -93,6 +93,9 @@ const updates=createUpdateService({
   },
 })
 const IMPORT_DIALOGS = {
+  markdown: {
+    properties: ['openDirectory'],
+  },
   onenote: {
     properties: ['openFile', 'multiSelections'],
     filters: [{ name: 'OneNote-Paketdateien', extensions: ['onepkg'] }],

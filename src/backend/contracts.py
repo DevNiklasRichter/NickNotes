@@ -558,6 +558,7 @@ class NoteMutationResponse(_ContractModel):
 
 
 class ImportPreviewResponse(_ContractModel):
+    sourceName: str = ""
     sources: list[str] = Field(default_factory=list)
     notes: int | None = None
     attachments: int | None = None

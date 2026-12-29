@@ -29,6 +29,7 @@ class FakeReader:
     kind = source = "probe"
     label = "Probe"
     noun = "Notiz"
+    plural = "Notizen"
 
     def __init__(self, notes: dict[str, dict]):
         self.notes_by_id = notes

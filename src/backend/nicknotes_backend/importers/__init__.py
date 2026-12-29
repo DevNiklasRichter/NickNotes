@@ -3,11 +3,12 @@ from __future__ import annotations
 
 from typing import Any
 
+from .markdown import MarkdownReader
 from .model import ImportReader, ProgressCallback
 from .onenote import OneNoteReader
 from ..vault import VaultManager
 
-READERS = {OneNoteReader.kind: OneNoteReader}
+READERS = {reader.kind: reader for reader in (MarkdownReader, OneNoteReader)}
 
 
 def create_reader(

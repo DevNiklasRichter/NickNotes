@@ -99,7 +99,7 @@ class ImportWriter:
             new_heads.append(head)
         if result.skipped_duplicates:
             result.add_warning(
-                f"{result.skipped_duplicates} {reader.noun}(n) waren bereits in dieser NoteBase importiert und wurden übersprungen."
+                f"Bereits in dieser NoteBase importiert und übersprungen: {result.skipped_duplicates} {reader.noun if result.skipped_duplicates == 1 else reader.plural}."
             )
 
         planned = self._planned_note_paths(new_heads, target_base)
@@ -107,7 +107,7 @@ class ImportWriter:
         for head in new_heads:
             targets[head.source_id.casefold()] = self._wiki_target(planned[head.source_id])
 
-        phase = f"{reader.label}-{reader.noun}n werden importiert ..."
+        phase = f"{reader.label}-{reader.plural} werden importiert ..."
         total = len(new_heads)
         for head in new_heads:
             self._progress(phase, result.imported_notes, total, head.title)
@@ -165,6 +165,9 @@ class ImportWriter:
         reserved: set[str] = set()
         for head in heads:
             folders = [safe_path_token(self.vault, part, label) for part in head.folder]
+            # "daily", "tags" and "tasks" belong to NickNotes; tag pages are even rebuilt from scratch.
+            if folders and self.vault._is_creation_locked_path(target_base / folders[0]):
+                folders[0] = f"{folders[0]}_{self.reader.label}"
             note_dir = target_base.joinpath(*folders)
             if folders and len(str(note_dir)) > MAX_NOTE_PATH_LENGTH - 30:
                 # Deep folder trees would exceed the Windows path limit; keep the note in its top folder.
@@ -223,6 +226,8 @@ class ImportWriter:
         warnings = list(note.warnings)
         media = self._write_assets(note, self.vault.note_media_directory(note_path), location, warnings)
         body, missing = self._resolve_links(note.body, targets, media, location, warnings)
+        # A leading "---" would be read as a second frontmatter block; "***" is the same horizontal rule.
+        body = re.sub(r"\A([\ufeff\n]*)---(?=\n)", r"\1***", body)
 
         now = datetime.now().astimezone()
         created = note.created or now
