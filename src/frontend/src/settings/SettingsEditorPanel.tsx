@@ -22,6 +22,7 @@ type TaskFeatureSettings = {
     taskTimeManagement: boolean;
 };
 type SettingsEditorPanelProps = {
+    initialSection?: SettingsSectionId;
     theme: ThemeMode;
     backendUrl: string;
     vaultLoaded: boolean;
@@ -103,8 +104,8 @@ const SETTINGS_SECTIONS: Array<{
         icon: 'ListChecks',
     }
 ];
-export function SettingsEditorPanel({ theme, backendUrl, vaultLoaded, sidebarOpen, explorerOptions, statusBarPrefs, taskFeatureSettings, settingsDirty, saving, saveError, suspended, onClose, setSidebarOpen, setExplorerOptions, setStatusBarPrefs, setTaskFeatureSettings, onThemeChange, onSave, onDiscard, onImportComplete, onShowImported, }: SettingsEditorPanelProps) {
-    const [activeSectionId, setActiveSectionId] = useState<SettingsSectionId>('general');
+export function SettingsEditorPanel({ initialSection = 'general', theme, backendUrl, vaultLoaded, sidebarOpen, explorerOptions, statusBarPrefs, taskFeatureSettings, settingsDirty, saving, saveError, suspended, onClose, setSidebarOpen, setExplorerOptions, setStatusBarPrefs, setTaskFeatureSettings, onThemeChange, onSave, onDiscard, onImportComplete, onShowImported, }: SettingsEditorPanelProps) {
+    const [activeSectionId, setActiveSectionId] = useState<SettingsSectionId>(initialSection);
     const [importOperation, setImportOperation] = useState<ImportOperation>(null);
     // The ref blocks closing and double starts before React has rendered the new state.
     const importOperationRef = useRef<ImportOperation>(null);

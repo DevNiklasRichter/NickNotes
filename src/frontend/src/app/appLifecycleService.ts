@@ -1,5 +1,6 @@
 import {beginSessionSwitch} from './apiClient';
-import {DEFAULT_NOTEBASE_NAME} from './appConfig';
+import {DEFAULT_NOTEBASE_NAME, EXAMPLE_NOTEBASE_NAME} from './appConfig';
+import type { CreateNoteBaseIntent } from '../layout/StartChoices';
 import type { NoteTab } from './AppShared';
 import type { ExplorerOptions, ExplorerViewState } from '../explorer/types';
 import type { TagGroupDefinition } from '../tags/tagTypes';
@@ -53,6 +54,7 @@ type UiSettingsSnapshot = {
     isCreateNoteBasePending: () => boolean;
     getCreateNoteBaseParentPath: () => string;
     getCreateNoteBaseName: () => string;
+    getCreateNoteBaseIntent: () => CreateNoteBaseIntent;
 };
 const WINDOWS_RESERVED_NAMES = new Set(['CON', 'PRN', 'AUX', 'NUL', ...Array.from({length: 9}, (_, i) => `COM${i + 1}`), ...Array.from({length: 9}, (_, i) => `LPT${i + 1}`)]);
 /** Same folder-name rules as the backend; returns a German hint or '' when the name is usable. */
@@ -117,6 +119,7 @@ type AppLifecycleWriter = {
     setCreateNoteBaseDialogOpen: (open: boolean) => void;
     setCreateNoteBaseParentPath: (path: string) => void;
     setCreateNoteBaseName: (name: string) => void;
+    setCreateNoteBaseIntent: (intent: CreateNoteBaseIntent) => void;
     setCreateNoteBasePending: (pending: boolean) => void;
     setCreateNoteBaseError: (error: string) => void;
 };
@@ -125,6 +128,8 @@ type AppLifecycleContext = {
     snapshot: UiSettingsSnapshot;
     writer: AppLifecycleWriter;
     pickDirectory: () => Promise<string | null>;
+    getDefaultParentPath: () => Promise<string>;
+    onNoteBaseCreated: (intent: CreateNoteBaseIntent) => void;
     dispatchWorkspace: (action: WorkspaceAction) => void;
     refreshWorkspaceData: (force?: boolean) => Promise<void>;
     openTagActionDialog: (config: NoteBaseActionDialogConfig) => Promise<TagActionDialogResult>;
@@ -337,12 +342,17 @@ export class AppLifecycleService {
         await this.context.refreshWorkspaceData(true);
         return true;
     };
-    openCreateNoteBaseDialog = () => {
+    openCreateNoteBaseDialog = () => this.startNoteBase('empty');
+    startNoteBase = async (intent: CreateNoteBaseIntent) => {
         if (this.snapshot.isCreateNoteBasePending()) return;
+        const parentPath = this.deriveParentDirectory(this.snapshot.getVaultPath());
         this.writer.setCreateNoteBaseError('');
-        this.writer.setCreateNoteBaseParentPath(this.deriveParentDirectory(this.snapshot.getVaultPath()));
-        this.writer.setCreateNoteBaseName(DEFAULT_NOTEBASE_NAME);
+        this.writer.setCreateNoteBaseIntent(intent);
+        this.writer.setCreateNoteBaseParentPath(parentPath);
+        this.writer.setCreateNoteBaseName(intent === 'example' ? EXAMPLE_NOTEBASE_NAME : DEFAULT_NOTEBASE_NAME);
         this.writer.setCreateNoteBaseDialogOpen(true);
+        // The dialog opens at once; the suggested folder follows a moment later.
+        if (!parentPath) this.writer.setCreateNoteBaseParentPath(await this.context.getDefaultParentPath());
     };
     closeCreateNoteBaseDialog = () => {
         if (this.snapshot.isCreateNoteBasePending()) {
@@ -390,6 +400,7 @@ export class AppLifecycleService {
             this.writer.setCreateNoteBaseError(nameProblem);
             return;
         }
+        const intent = this.snapshot.getCreateNoteBaseIntent();
         this.writer.setCreateNoteBasePending(true);
         let created = false;
         try {
@@ -407,7 +418,7 @@ export class AppLifecycleService {
                 tagGroups?: unknown;
             }>(this.backendUrl, '/notebase/create', {
                 method: 'POST',
-                body: JSON.stringify({ parentPath, name }),
+                body: JSON.stringify({ parentPath, name, example: intent === 'example' }),
             });
             const loadedPath = response.noteBasePath ?? response.vaultPath;
             created = true;
@@ -425,6 +436,7 @@ export class AppLifecycleService {
             await this.context.refreshWorkspaceData(true);
             this.writer.setCreateNoteBaseDialogOpen(false);
             this.writer.setMessage(`Neue NoteBase erstellt: ${loadedPath}`);
+            this.context.onNoteBaseCreated(intent);
         }
         catch (caught) {
             if (created) {

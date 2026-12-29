@@ -8,6 +8,7 @@ import errno
 import binascii
 import json
 import re
+import shutil
 import threading
 from .session import RuntimeState, SessionRegistry, bound_runtime, coordinated
 from .commands import (CapturePreviewRequest, CaptureSaveRequest, FavoriteFolderRequest, FocusMitUpdateRequest, FocusQuickCaptureRequest, FocusSessionLogRequest, FocusThoughtRequest, NoteBaseBackupRequest, NoteBaseDeleteRequest, NoteBaseRenameRequest, NoteCreateRequest, NoteFileDeleteRequest, NoteFileMoveBatchRequest, NoteFileMoveRequest, NoteFileRenameRequest, NoteGroupCreateRequest, NoteGroupDeleteRequest, NoteGroupMoveRequest, NoteGroupRenameRequest, NoteMediaAddRequest, NoteSaveRequest, ImportRequest, TagCreateRequest, TagDeleteRequest, TagGroupDeleteRequest, TagGroupRenameRequest, TagGroupRequest, TagMatchApplyRequest, TagRenameRequest, TaskFollowUpRequest, TemplateDeleteRequest, TemplateSaveRequest, TodoToggleRequest, UiSettingsUpdateRequest, VaultCreateRequest, VaultOpenRequest)
@@ -50,6 +51,7 @@ from .nicknotes_backend.source_journal import active_journal, pending_recovery
 from .nicknotes_backend.file_io import atomic_write_text
 from .nicknotes_backend.trash import move_to_trash
 from .nicknotes_backend.backup import automatic_due, create_backup
+from .nicknotes_backend.example_notebase import write_example
 
 """Application layer entry points for NickNotes backend API controllers."""
 
@@ -624,8 +626,20 @@ class BackendApiService:
 
         name = _validated_notebase_name(req.name, operation="create_vault", vault_id=str(parent))
         vault_path = parent / name
+        if req.example and vault_path.exists():
+            raise ConflictDomainError(
+                f"Den Ordner „{name}“ gibt es dort schon. Bitte einen anderen Namen oder Speicherort wählen.",
+                operation="create_vault",
+                vault_id=str(vault_path),
+            )
         try:
             vault_path.mkdir(parents=True, exist_ok=True)
+            if req.example:
+                try:
+                    write_example(vault_path, datetime.now().astimezone())
+                except OSError:
+                    shutil.rmtree(vault_path, ignore_errors=True)  # created a moment ago, holds only example files
+                    raise
         except OSError as exc:
             raise InfrastructureDomainError(
                 "Could not create NoteBase folder.",

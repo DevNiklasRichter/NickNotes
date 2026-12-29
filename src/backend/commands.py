@@ -10,6 +10,7 @@ class VaultOpenRequest(BaseModel):
 class VaultCreateRequest(BaseModel):
     parent_path: str = Field(alias="parentPath")
     name: str
+    example: bool = False
 
 
 class NoteBaseRenameRequest(BaseModel):

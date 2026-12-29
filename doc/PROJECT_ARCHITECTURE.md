@@ -543,6 +543,18 @@ Speicherort ab und druckt die Seite in einem verborgenen Fenster ohne JavaScript
 Preload und Netzwerk (eigene fluechtige Session, CSP `default-src 'none'`). Der
 Renderer kann keinen Zielpfad vorgeben. Pruefung: `ux:baseline -- --pdf`.
 
+**Erster Start.** Solange auf dem Geraet noch keine NoteBase geoeffnet war (Liste der
+zuletzt benutzten leer), zeigt der Startbildschirm `layout/StartChoices.tsx`: leer
+anfangen, importieren oder Beispiel. Alle drei nutzen den Erstellen-Dialog; danach
+oeffnet sich beim Import die Import-Seite, beim Beispiel dessen Startnotiz. Das
+Beispiel (`example_notebase.py`, `POST /notebase/create` mit `example`) ist erfunden,
+rechnet seine Termine vom Anlegetag aus und wird nur in einen neuen Ordner
+geschrieben. Das Entwurfsfeld erscheint dort erst, wenn ein Entwurf vorhanden ist.
+Pruefung: `ux:baseline -- --first-start`.
+
+**Verbindung.** `apiClient.ts` wiederholt eine Leseanfrage (GET) nach einem
+Verbindungsabbruch einmal; schreibende Anfragen nie.
+
 **Sicherung.** `POST /notebase/backup` (`backup.py`) schreibt die geoeffnete NoteBase
 samt `.system` und `.media` als ZIP nach `<Ordner>/<NoteBase>-<Hash>/`; Verknuepfungen
 werden nicht verfolgt, Projektionen und Journale im Geraeteprofil gehoeren nicht dazu.
