@@ -229,7 +229,8 @@ eindeutigem Titel aufgeloest. Tasks werden To-dos an der Stelle ihrer Gruppe,
 `en-crypt` wird nie uebernommen. Nach einer defekten Stelle geht es mit der
 naechsten Notiz weiter. Zusatzfelder: `evernote_source_url`, `evernote_author`,
 `evernote_tags` (kein Tag bildbar), `evernote_created`/`evernote_updated`
-(unlesbare Zeit).
+(unlesbare Zeit). Evernote legt jede Zeile in ein eigenes `div`; aufeinanderfolgende
+Zeilen bleiben zusammen, erst eine leere trennt Absaetze.
 
 OneNote: OneNote Desktop exportiert eine `.onepkg` per COM, pro Seite entsteht
 eine Notiz unter `<Ziel>/<Notizbuch>/<Abschnittsgruppen>/<Abschnitt>/`.

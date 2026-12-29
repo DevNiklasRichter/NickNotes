@@ -140,8 +140,27 @@ class EvernoteImportTests(unittest.TestCase):
             "- [x] alt fertig\n- [ ] alt offen\n- [ ] zweite\n- [x] in Span\n- [x] neu fertig\n- [ ] neu offen\n- [ ] in Liste\n"
             "- [ ] Erste @2024-06-01\n- [x] Zweite \\*Aufgabe\\*\n\n"
             '```\nif a:\n\n    b = "**x**"\n```\n\n'
-            "\\*kein\\* \\[\\[Link]] # {tag\\:a/b}\n\n\\# keine Überschrift\n\n- [ ] Ohne Platz (fällig: bald)",
+            "\\*kein\\* \\[\\[Link]] # {tag\\:a/b}\n\\# keine Überschrift\n\n- [ ] Ohne Platz (fällig: bald)",
         )
+
+    def test_lines_stay_together_and_empty_lines_separate(self) -> None:
+        body = (
+            "<div>Musterweg 1</div><div>12345 Ort</div><div><br/></div><div>Neuer <b>Absatz</b></div><h2>Titel</h2><div>danach</div>"
+            "<ul><li><div>Punkt</div></li></ul>"
+            '<div style="--en-codeblock:true;--en-codeblockLanguage:python;"><div>x = 1</div></div>'
+        )
+        self.add("Heft", enex(note("A", body)))
+        self.run_import()
+        self.assertEqual(
+            self.note("Heft/A")[1],
+            "Musterweg 1\n12345 Ort\n\nNeuer **Absatz**\n\n## Titel\n\ndanach\n\n- Punkt\n\n```python\nx = 1\n```",
+        )
+
+    def test_web_clip_image_names(self) -> None:
+        body = f'<div><en-media hash="{md5(PNG)}" type="image/png"/></div>'
+        self.add("Heft", enex(note("A", body, extra=resource(PNG, "image/png", "/logo.png?width=120&amp;fit=crop"))))
+        self.run_import()
+        self.assertEqual(self.note("Heft/A")[1], "![logo.png](/.media/Ziel/Heft/A/logo.png)")
 
     def test_many_checkboxes_stay_linear(self) -> None:
         durations = []
@@ -196,13 +215,13 @@ class EvernoteImportTests(unittest.TestCase):
         self.assertEqual(sum("nicht eindeutig zuordnen" in item for item in result["warnings"]), 2)
 
     def test_encrypted_text_never_reaches_the_note(self) -> None:
-        secret = "Q0lQSEVSVEVYVA=="
-        crypt = f'<en-crypt hint="geheimer Hinweis" cipher="AES" length="128">{secret}</en-crypt>'
+        hidden = "Q0lQSEVSVEVYVA=="
+        crypt = f'<en-crypt hint="geheimer Hinweis" cipher="AES" length="128">{hidden}</en-crypt>'
         self.add("Heft", enex(note("A", f"<div>vor {crypt} nach</div><pre>{crypt}</pre><h1><a href='#'>{crypt}</a></h1>"
                                        f'<div style="-en-codeblock:true;"><div>{crypt}</div></div>')))
         result = self.run_import()
         everything = "".join(path.read_text(encoding="utf-8") for path in self.notebase.rglob("*") if path.is_file() and path.suffix in {".md", ".json"})
-        self.assertNotIn(secret, everything + str(result))
+        self.assertNotIn(hidden, everything + str(result))
         self.assertNotIn("geheimer Hinweis", everything)
         self.assertIn("Verschlüsselter Abschnitt", self.note("Heft/A")[1])
         self.assertTrue(any("verschlüsselter Abschnitt" in item for item in result["warnings"]))
@@ -220,10 +239,10 @@ class EvernoteImportTests(unittest.TestCase):
             path.unlink()  # nothing is held open
 
     def test_hostile_xml(self) -> None:
-        secret = self.root / "secret.txt"
-        secret.write_text("streng geheim", encoding="utf-8")
+        hidden = self.root / "outside.txt"
+        hidden.write_text("streng geheim", encoding="utf-8")
         bomb = '<!DOCTYPE en-export [<!ENTITY a "aaaaaaaaaa"><!ENTITY b "&a;&a;&a;&a;&a;&a;&a;&a;&a;&a;">]>'
-        external = f'<!DOCTYPE en-export [<!ENTITY x SYSTEM "{secret.as_uri()}">]>'
+        external = f'<!DOCTYPE en-export [<!ENTITY x SYSTEM "{hidden.as_uri()}">]>'
         for doctype in (bomb, external):
             self.sources = []
             path = self.add("Boese", enex("<note><title>&b;&x;</title><content/></note>", doctype=doctype))
@@ -234,7 +253,7 @@ class EvernoteImportTests(unittest.TestCase):
             path.unlink()
         # A normal external DTD is named but never fetched.
         self.sources = []
-        self.add("Gut", enex(note("A", "<div>ok</div>"), doctype=f'<!DOCTYPE en-export SYSTEM "{secret.as_uri()}">'))
+        self.add("Gut", enex(note("A", "<div>ok</div>"), doctype=f'<!DOCTYPE en-export SYSTEM "{hidden.as_uri()}">'))
         self.run_import()
         self.assertEqual(self.note("Gut/A")[1], "ok")
 

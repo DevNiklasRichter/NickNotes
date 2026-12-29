@@ -535,9 +535,14 @@ class _EnmlHooks(HtmlHooks):
         if "-en-codeblock:true" in style:
             lines = [(child if isinstance(child, str) else child.text()).rstrip("\n") for child in node.children]
             content = "\n".join(line for line in lines).strip("\n").replace("\xa0", " ")
-            return [Block("fence", code_block(content))] if content else []
+            language = re.search(r"--en-codeblocklanguage:([a-z0-9+#.-]+)(?:;|$)", style)
+            name = language.group(1) if language and language.group(1) != "plaintext" else ""
+            return [Block("fence", code_block(content, name))] if content else []
         if any(isinstance(child, Node) and child.tag == "en-todo" for child in node.children):
             return self._todo_lines(node, converter)
+        if node.tag == "div" and not node.has_block:  # Evernote keeps every line in its own <div>
+            text = converter.inline(node.children)
+            return [Block("line", escape_line_starts(text)) if text else Block("break", "")]
         return None
 
     def _todo_lines(self, node: Node, converter: HtmlConverter) -> list[Block]:
@@ -711,6 +716,8 @@ def _file_name(resource: _Resource) -> str:
     name = resource.name.replace("\\", "/").rsplit("/", 1)[-1].strip()
     if not name:
         name = "Bild" if resource.mime.startswith("image/") else "Anhang"
+    if resource.mime.startswith("image/") and "?" in name:  # web clips: "logo.png?width=120"
+        name = name.split("?", 1)[0] or "Bild"
     return name if Path(name).suffix else f"{name}{_extension(resource.mime)}"
 
 
